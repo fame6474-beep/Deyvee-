@@ -403,7 +403,10 @@ class POSStore extends ChangeNotifier {
 
   List<AppUser> staffAccounts = List<AppUser>.from(_defaultStaffAccounts);
 
-  static List<AppUser> _migrateStaffAccounts(List<AppUser> saved) {
+  static List<AppUser> _migrateStaffAccounts(
+    List<AppUser> saved, {
+    bool forceResetDefaults = false,
+  }) {
     final defaultsById = {for (final d in _defaultStaffAccounts) d.id: d};
     var migratedAnyLegacyDefault = false;
     final usedUsernames = <String>{};
@@ -411,7 +414,8 @@ class POSStore extends ChangeNotifier {
 
     for (final u in saved) {
       if (u.role.isHidden) continue;
-      final isBrokenOrLegacyDefault = _legacyDefaultSalts.contains(u.pinSalt) ||
+      final isBrokenOrLegacyDefault = forceResetDefaults ||
+          _legacyDefaultSalts.contains(u.pinSalt) ||
           u.pinSalt.isEmpty ||
           u.pinHash.isEmpty ||
           u.username.isEmpty;
@@ -1696,12 +1700,20 @@ class POSStore extends ChangeNotifier {
     }
 
     final savedStaff = offlineSync.loadStaffAccounts();
+    final needsAuthV2Upgrade = offlineSync.loadStaffAuthVersion() < 2;
     if (savedStaff != null && savedStaff.isNotEmpty) {
-      final migrated = _migrateStaffAccounts(savedStaff);
+      final migrated = _migrateStaffAccounts(
+        savedStaff,
+        forceResetDefaults: needsAuthV2Upgrade,
+      );
       staffAccounts = migrated;
       await offlineSync.saveStaffAccounts(staffAccounts);
+      if (needsAuthV2Upgrade) {
+        await offlineSync.saveStaffAuthVersion(2);
+      }
     } else {
       await offlineSync.saveStaffAccounts(staffAccounts);
+      await offlineSync.saveStaffAuthVersion(2);
     }
 
     _orders = offlineSync.loadOrders().map(_sanitizeOrder).toList();
@@ -2867,14 +2879,19 @@ class POSStore extends ChangeNotifier {
         notifyListeners();
         return null;
       } catch (e) {
-        if (matched != null && matched.verifySecret(cleanPassword)) {
-          if (localSync.isSupported) {
-            final hubAuth = await localSync.authenticateWithCredentials(
-                cleanId, cleanPassword);
-            if (hubAuth.ok && isInitialized) {
+        var verifiedLocallyOrViaHub =
+            matched != null && matched.verifySecret(cleanPassword);
+        if (localSync.isSupported) {
+          final hubAuth = await localSync.authenticateWithCredentials(
+              cleanId, cleanPassword);
+          if (hubAuth.reachable && hubAuth.ok) {
+            verifiedLocallyOrViaHub = true;
+            if (isInitialized) {
               await offlineSync.saveLanAuthToken(hubAuth.token);
             }
           }
+        }
+        if (verifiedLocallyOrViaHub && matched != null) {
           _resetLoginFailures();
           currentUser = matched;
           navIndex = 0;

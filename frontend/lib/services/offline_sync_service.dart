@@ -183,6 +183,13 @@ class OfflineSyncService {
   }
 
   // Visible Staff Accounts
+  int loadStaffAuthVersion() =>
+      (_sessionBox.get('staff_auth_version') as num?)?.toInt() ?? 1;
+
+  Future<void> saveStaffAuthVersion(int version) async {
+    await _sessionBox.put('staff_auth_version', version);
+  }
+
   List<AppUser>? loadStaffAccounts() {
     final raw = _sessionBox.get('staff_accounts');
     if (raw is List) {
