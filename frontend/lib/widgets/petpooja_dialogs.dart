@@ -373,11 +373,14 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
+    final canApplyOffers = store.currentUser?.role.canApplyOffers ?? false;
     final activeCoupons = store.coupons.where((c) => c.isActive).toList();
     final maxPoints = _matchedCustomer?.loyaltyPoints ?? 0;
 
     return AlertDialog(
-      title: const Text('Customer CRM, Loyalty & Discounts'),
+      title: Text(
+        canApplyOffers ? 'Customer CRM, Loyalty & Discounts' : 'Guest Details',
+      ),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -385,9 +388,12 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Guest CRM & Loyalty (Earn 1 pt / ₹100 • Redeem 1 pt = ₹1)',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+              Text(
+                canApplyOffers
+                    ? 'Guest CRM & Loyalty (Earn 1 pt / ₹100 • Redeem 1 pt = ₹1)'
+                    : 'Guest Contact Details (Optional)',
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
               Row(
@@ -423,7 +429,7 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                   ),
                 ],
               ),
-              if (_matchedCustomer != null) ...[
+              if (_matchedCustomer != null && canApplyOffers) ...[
                 const SizedBox(height: 8),
                 Container(
                   padding:
@@ -464,11 +470,12 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                   ),
                 ),
               ],
-              const Divider(height: 24),
-              const Text(
-                'Order Discount / Promo Coupon',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-              ),
+              if (canApplyOffers) ...[
+                const Divider(height: 24),
+                const Text(
+                  'Order Discount / Promo Coupon',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -564,6 +571,7 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                   ),
                 ],
               ],
+              ],
             ],
           ),
         ),
@@ -571,7 +579,9 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
       actions: [
         TextButton(
           onPressed: () {
-            store.setDiscount(type: 'none', value: 0);
+            if (canApplyOffers) {
+              store.setDiscount(type: 'none', value: 0);
+            }
             store.setCustomerForOrder(name: '', phone: '', redeemPoints: 0);
             Navigator.pop(context);
           },
@@ -585,37 +595,42 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
               return;
             }
 
-            if (_discountType == 'coupon') {
-              final ok = store.applyCouponCode(_couponCtrl.text.trim());
-              if (!ok) {
-                setState(() =>
-                    _couponError = 'Invalid coupon or min order amount not met');
-                return;
+            if (canApplyOffers) {
+              if (_discountType == 'coupon') {
+                final ok = store.applyCouponCode(_couponCtrl.text.trim());
+                if (!ok) {
+                  setState(() => _couponError =
+                      'Invalid coupon or min order amount not met');
+                  return;
+                }
+              } else if (_discountType == 'percent' ||
+                  _discountType == 'flat') {
+                final parsed = double.tryParse(_discountCtrl.text.trim());
+                if (parsed == null || !parsed.isFinite || parsed < 0) {
+                  setState(() => _discountError =
+                      'Enter a valid non-negative discount amount');
+                  return;
+                }
+                if (_discountType == 'percent' && parsed > 100) {
+                  setState(() =>
+                      _discountError = 'Percentage discount cannot exceed 100%');
+                  return;
+                }
+                if (_discountType == 'flat' && parsed > store.cartSubtotal) {
+                  setState(() => _discountError = store.cartSubtotal <= 0
+                      ? 'Add items to cart before applying flat ₹ discount'
+                      : 'Cannot exceed cart subtotal (₹${store.cartSubtotal.toStringAsFixed(0)})');
+                  return;
+                }
+                store.setDiscount(type: _discountType, value: parsed);
+              } else {
+                store.setDiscount(type: 'none', value: 0);
               }
-            } else if (_discountType == 'percent' || _discountType == 'flat') {
-              final parsed = double.tryParse(_discountCtrl.text.trim());
-              if (parsed == null || !parsed.isFinite || parsed < 0) {
-                setState(() => _discountError =
-                    'Enter a valid non-negative discount amount');
-                return;
-              }
-              if (_discountType == 'percent' && parsed > 100) {
-                setState(() =>
-                    _discountError = 'Percentage discount cannot exceed 100%');
-                return;
-              }
-              if (_discountType == 'flat' && parsed > store.cartSubtotal) {
-                setState(() => _discountError = store.cartSubtotal <= 0
-                    ? 'Add items to cart before applying flat ₹ discount'
-                    : 'Cannot exceed cart subtotal (₹${store.cartSubtotal.toStringAsFixed(0)})');
-                return;
-              }
-              store.setDiscount(type: _discountType, value: parsed);
-            } else {
-              store.setDiscount(type: 'none', value: 0);
             }
 
-            final redeem = int.tryParse(_redeemCtrl.text.trim()) ?? 0;
+            final redeem = canApplyOffers
+                ? (int.tryParse(_redeemCtrl.text.trim()) ?? 0)
+                : 0;
             store.setCustomerForOrder(
               name: _nameCtrl.text.trim(),
               phone: phone,
@@ -623,7 +638,7 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
             );
             Navigator.pop(context);
           },
-          child: const Text('Apply to Order'),
+          child: Text(canApplyOffers ? 'Apply to Order' : 'Save Guest Info'),
         ),
       ],
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../models/models.dart';
 import '../services/pdf_export_service.dart';
 import '../state/pos_store.dart';
 import '../theme/stitch_theme.dart';
@@ -90,11 +91,12 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
                   label: 'Guest CRM (${store.customers.length})',
                   onTap: () => setState(() => _tab = 2),
                 ),
-                _SubTabButton(
-                  selected: _tab == 3,
-                  label: 'Promo Coupons (${store.coupons.length})',
-                  onTap: () => setState(() => _tab = 3),
-                ),
+                if (store.currentUser?.role.canApplyOffers ?? false)
+                  _SubTabButton(
+                    selected: _tab == 3,
+                    label: 'Promo Coupons (${store.coupons.length})',
+                    onTap: () => setState(() => _tab = 3),
+                  ),
               ],
             ),
             const SizedBox(height: 20),
@@ -102,7 +104,8 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
             if (_tab == 0) _buildTableQrTab(context, store),
             if (_tab == 1) _buildReservationsTab(context, store),
             if (_tab == 2) _buildCustomersTab(context, store),
-            if (_tab == 3) _buildCouponsTab(context, store),
+            if (_tab == 3 && (store.currentUser?.role.canApplyOffers ?? false))
+              _buildCouponsTab(context, store),
           ],
         ),
       ),

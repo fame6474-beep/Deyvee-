@@ -64,6 +64,8 @@ extension UserRoleExt on UserRole {
       this == UserRole.admin ||
       this == UserRole.superAdmin;
 
+  bool get canApplyOffers => canSettleBills;
+
   bool get canViewKOT =>
       this == UserRole.waiter ||
       this == UserRole.kitchen ||

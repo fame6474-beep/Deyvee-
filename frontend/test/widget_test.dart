@@ -1237,10 +1237,15 @@ void main() {
     expect(wrongPassErr, isNotNull);
     expect(store.currentUser, isNull);
 
-    // 4. Waiter can take order / book reservation, CANNOT settle bills or advance KOT
+    // 4. Waiter can take order / book reservation, CANNOT settle bills, advance KOT, or apply offers
     expect(await store.loginWithPin('3333'), isTrue);
     store.addToCart(dish);
     expect(store.cart.length, 1);
+    store.setDiscount(type: 'percent', value: 20);
+    expect(store.cartDiscountAmount, 0.0);
+    expect(store.applyCouponCode('DEYVEE10'), isFalse);
+    store.setCustomerForOrder(name: 'VIP', phone: '9876543210', redeemPoints: 50);
+    expect(store.loyaltyPointsToRedeem, 0);
     final openOrder = await store.sendTableOrderToKitchen();
     expect(openOrder, isNotNull);
     expect(
@@ -1272,5 +1277,51 @@ void main() {
     expect(store.isLoginLocked, isTrue);
     expect(store.loginLockRemainingSeconds, greaterThan(0));
     expect(await store.loginWithPin('1111'), isFalse);
+  });
+
+  testWidgets('Waiter UI hides all offer/coupon/discount controls',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('3333'); // Waiter
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Waiter starts on table selection; tap Table 1 to open Take Order cart view
+    await tester.tap(find.text('Table 1').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add Guest Name / Phone'), findsOneWidget);
+    expect(find.text('Add Guest CRM, Loyalty & Coupon'), findsNothing);
+
+    await tester.tap(find.text('Add Guest Name / Phone'));
+    await tester.pumpAndSettle();
+    expect(find.text('Guest Details'), findsOneWidget);
+    expect(find.text('Order Discount / Promo Coupon'), findsNothing);
+    expect(find.text('Promo Coupon'), findsNothing);
+    await tester.tap(find.text('Save Guest Info'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: CRMOpsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Promo Coupons'), findsNothing);
+    expect(find.text('Guest CRM (0)'), findsOneWidget);
   });
 }

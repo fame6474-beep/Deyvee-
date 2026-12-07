@@ -1974,69 +1974,80 @@ class _CartSectionState extends State<CartSection> {
 
                   const Divider(height: 20, color: StitchColors.outlineVariant),
 
-          // Customer CRM & Discount / Coupon Pill Bar
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => showDialog(
-              context: context,
-              builder: (_) => const CustomerAndDiscountDialog(),
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: store.cartDiscountAmount > 0
-                    ? StitchColors.successBg
-                    : StitchColors.surfaceLow,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: store.cartDiscountAmount > 0
-                      ? StitchColors.success
-                      : StitchColors.outlineVariant,
-                  width: 1.5,
+          // Guest Info (Waiter) / Customer CRM & Discount / Coupon Pill Bar (Billing/Admin)
+          Builder(builder: (context) {
+            final canApplyOffers =
+                store.currentUser?.role.canApplyOffers ?? false;
+            return InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => showDialog(
+                context: context,
+                builder: (_) => const CustomerAndDiscountDialog(),
+              ),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: canApplyOffers && store.cartDiscountAmount > 0
+                      ? StitchColors.successBg
+                      : StitchColors.surfaceLow,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: canApplyOffers && store.cartDiscountAmount > 0
+                        ? StitchColors.success
+                        : StitchColors.outlineVariant,
+                    width: 1.5,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      canApplyOffers
+                          ? Icons.local_offer_outlined
+                          : Icons.person_outline,
+                      size: 18,
+                      color: canApplyOffers && store.cartDiscountAmount > 0
+                          ? StitchColors.successText
+                          : StitchColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Builder(builder: (_) {
+                        final guestLabel = store.customerName.isNotEmpty
+                            ? store.customerName
+                            : store.customerPhone;
+                        final parts = <String>[
+                          if (guestLabel.isNotEmpty) guestLabel,
+                          if (canApplyOffers &&
+                              store.cartDiscountLabel.isNotEmpty)
+                            store.cartDiscountLabel,
+                        ];
+                        return Text(
+                          parts.isEmpty
+                              ? (canApplyOffers
+                                  ? 'Add Guest CRM, Loyalty & Coupon'
+                                  : 'Add Guest Name / Phone')
+                              : parts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: canApplyOffers &&
+                                    store.cartDiscountAmount > 0
+                                ? StitchColors.successText
+                                : StitchColors.textDark,
+                          ),
+                        );
+                      }),
+                    ),
+                    const Icon(Icons.chevron_right,
+                        size: 18, color: StitchColors.textMuted),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.local_offer_outlined,
-                    size: 18,
-                    color: store.cartDiscountAmount > 0
-                        ? StitchColors.successText
-                        : StitchColors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Builder(builder: (_) {
-                      final guestLabel = store.customerName.isNotEmpty
-                          ? store.customerName
-                          : store.customerPhone;
-                      final parts = <String>[
-                        if (guestLabel.isNotEmpty) guestLabel,
-                        if (store.cartDiscountLabel.isNotEmpty)
-                          store.cartDiscountLabel,
-                      ];
-                      return Text(
-                        parts.isEmpty
-                            ? 'Add Guest CRM, Loyalty & Coupon'
-                            : parts.join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: store.cartDiscountAmount > 0
-                              ? StitchColors.successText
-                              : StitchColors.textDark,
-                        ),
-                      );
-                    }),
-                  ),
-                  const Icon(Icons.chevron_right,
-                      size: 18, color: StitchColors.textMuted),
-                ],
-              ),
-            ),
-          ),
+            );
+          }),
           const SizedBox(height: 10),
 
           // Summary Box

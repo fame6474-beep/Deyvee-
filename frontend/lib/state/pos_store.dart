@@ -296,6 +296,7 @@ class POSStore extends ChangeNotifier {
   bool get isAuthenticated => currentUser != null;
   bool get _canOrder => currentUser?.role.canTakeOrders ?? false;
   bool get _canSettle => currentUser?.role.canSettleBills ?? false;
+  bool get _canApplyOffers => currentUser?.role.canApplyOffers ?? false;
   bool get _canAdvanceKot => currentUser?.role.canAdvanceKOT ?? false;
   bool get _canManageCrm =>
       currentUser?.role.canManageReservationsAndCRM ?? false;
@@ -1886,7 +1887,7 @@ class POSStore extends ChangeNotifier {
     double value = 0.0,
     String? couponCode,
   }) {
-    if (!_canOrder && !_canSettle) return;
+    if (!_canApplyOffers) return;
     discountType = type;
     discountInput = value;
     appliedCouponCode = couponCode;
@@ -1894,7 +1895,7 @@ class POSStore extends ChangeNotifier {
   }
 
   bool applyCouponCode(String code) {
-    if (!_canOrder && !_canSettle) return false;
+    if (!_canApplyOffers) return false;
     final clean = code.trim().toUpperCase();
     final matches = _coupons.where(
       (c) => c.code.toUpperCase() == clean && c.isActive,
@@ -1919,7 +1920,8 @@ class POSStore extends ChangeNotifier {
     customerPhone = phone.trim();
     final existing = findCustomerByPhone(customerPhone);
     final maxRedeem = existing?.loyaltyPoints ?? 0;
-    loyaltyPointsToRedeem = redeemPoints.clamp(0, maxRedeem);
+    loyaltyPointsToRedeem =
+        _canApplyOffers ? redeemPoints.clamp(0, maxRedeem) : 0;
     notifyListeners();
   }
 
