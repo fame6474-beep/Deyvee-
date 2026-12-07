@@ -1561,4 +1561,139 @@ void main() {
     expect(report.returnsTotal, closeTo(dueOrder.total, 0.01));
     expect(report.deliveryRevenue, greaterThan(0));
   });
+
+  test('Regression: Sales Return reason validation, single stock restore, todayRevenue & equal category shares',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    final dish = store.allProducts.firstWhere((p) => p.id == '25');
+    final initialStock = dish.stockLeft;
+
+    store.setTable('Table 6');
+    store.addToCart(dish);
+    final settled = await store.processCheckout(paymentMethod: 'Cash');
+    expect(settled, isNotNull);
+    expect(
+      store.allProducts.firstWhere((p) => p.id == '25').stockLeft,
+      equals(initialStock - 1),
+    );
+    expect(store.todaySettledCount, equals(1));
+    expect(store.todayRevenue, closeTo(settled!.total, 0.01));
+
+    // Blank return reason must be rejected
+    expect(
+      await store.processSalesReturn(settled.id, reason: '   '),
+      isNull,
+    );
+    expect(store.orders.firstWhere((o) => o.id == settled.id).isReturned, isFalse);
+
+    // Valid Sales Return restores stock once, removes linked KOTs, and clears todayRevenue/count
+    final returned = await store.processSalesReturn(
+      settled.id,
+      reason: 'Wrong dish served',
+      refundAmount: settled.total,
+    );
+    expect(returned, isNotNull);
+    expect(
+      store.allProducts.firstWhere((p) => p.id == '25').stockLeft,
+      equals(initialStock),
+    );
+    expect(store.kots.where((k) => k.orderId == settled.id), isEmpty);
+    expect(store.todaySettledCount, equals(0));
+    expect(store.todayRevenue, equals(0.0));
+
+    // Equal-revenue categories (e.g. 680 + 680 + 480) receive identical share percentages summing to 100.0%
+    final pCat1 = store.allProducts.firstWhere((p) => p.category == 'Biryani & Rice');
+    final pCat2 = store.allProducts.firstWhere((p) => p.category == 'Tandoor & Starters');
+    final pCat3 = store.allProducts.firstWhere((p) => p.category == 'Kerala Specials');
+    store.orders.clear();
+    store.orders.add(BillOrder(
+      id: 'DHR-EQ1',
+      tableNumber: 'Table 1',
+      items: [
+        {'productId': pCat1.id, 'name': pCat1.name, 'category': 'Biryani & Rice', 'price': 680.0, 'quantity': 1, 'isVeg': false},
+        {'productId': pCat2.id, 'name': pCat2.name, 'category': 'Tandoor & Starters', 'price': 680.0, 'quantity': 1, 'isVeg': false},
+        {'productId': pCat3.id, 'name': pCat3.name, 'category': 'Kerala Specials', 'price': 480.0, 'quantity': 1, 'isVeg': false},
+      ],
+      subtotal: 1840,
+      cgst: 46,
+      sgst: 46,
+      serviceCharge: 0,
+      total: 1932,
+      paymentMethod: 'UPI',
+      cashierName: 'Billing',
+      status: 'paid',
+      createdAt: DateTime.now(),
+      settledAt: DateTime.now(),
+    ));
+    final eqReport = store.buildAnalyticsReport('Today');
+    final share1 = eqReport.categoryBreakdown.firstWhere((c) => c.category == 'Biryani & Rice').sharePercent;
+    final share2 = eqReport.categoryBreakdown.firstWhere((c) => c.category == 'Tandoor & Starters').sharePercent;
+    expect(share1, equals(share2));
+    final totalPct = eqReport.categoryBreakdown.fold<double>(0.0, (s, c) => s + c.sharePercent);
+    expect(totalPct, closeTo(100.0, 0.05));
+  });
+
+  testWidgets('Regression: Zone filter + Table 2 tap, eBill confirmation & QR KOT badge increment',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('3333'); // Waiter starts on Table Board
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Toggle zone filter AC Hall -> All Zones, then tap Table 2
+    await tester.tap(find.text('AC Hall'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Zones'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('table-tile-Table 2')));
+    await tester.pumpAndSettle();
+    expect(store.activeTable, equals('Table 2'));
+
+    // QR Self-Order creates open order + increments pending KOT count
+    final initialKots = store.kots.length;
+    await store.submitCustomerQROrder(
+      tableNumber: 'Table 2',
+      items: [CartItem(product: store.allProducts.first)],
+    );
+    expect(store.kots.length, equals(initialKots + 1));
+    expect(store.openOrderForTable('Table 2'), isNotNull);
+
+    // Billing/Admin eBill requires confirmation before checkout
+    await store.loginWithPin('4444');
+    store.setTable('Table 7');
+    store.addToCart(store.allProducts.first);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final ordersBeforeEbill = store.orders.length;
+    await tester.tap(find.text('Pay & eBill'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm Payment & Send eBill'), findsOneWidget);
+    // Cancelling leaves orders & stock untouched
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(store.orders.length, equals(ordersBeforeEbill));
+  });
 }

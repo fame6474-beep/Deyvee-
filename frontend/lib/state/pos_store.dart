@@ -306,6 +306,7 @@ class POSStore extends ChangeNotifier {
   bool _isSendingKot = false;
   final Map<String, Map<String, int>> _restoredQtyByOrderId = {};
   final Set<String> _deletedOrderIds = {};
+  final Set<String> _deletedKotIds = {};
   bool _cloudTemporarilyDegraded = false;
   bool _simulatedInternetDown = false;
   int pendingCloudOutboxCount = 0;
@@ -932,13 +933,17 @@ class POSStore extends ChangeNotifier {
     bool isToday(DateTime dt) =>
         dt.year == now.year && dt.month == now.month && dt.day == now.day;
     return settledOrders
-        .where((o) => isToday(o.settledAt ?? o.createdAt))
+        .where((o) =>
+            o.isPaid &&
+            !o.isComplimentary &&
+            isToday(o.settledAt ?? o.createdAt))
         .fold(0.0, (sum, o) => sum + o.total);
   }
 
   int get todaySettledCount {
     final now = DateTime.now();
     return settledOrders.where((o) {
+      if (!o.isPaid || o.isComplimentary) return false;
       final dt = o.settledAt ?? o.createdAt;
       return dt.year == now.year && dt.month == now.month && dt.day == now.day;
     }).length;
@@ -1240,8 +1245,32 @@ class POSStore extends ChangeNotifier {
           final remB = (rawCats[b].value.revenue / catTotal) * 1000 - roundedTenths[b];
           return remB.compareTo(remA);
         });
+      final Set<int> bumped = {};
       for (int k = 0; k < remainder && k < orderIdx.length; k++) {
         roundedTenths[orderIdx[k]] += 1;
+        bumped.add(orderIdx[k]);
+      }
+      // Rebalance any split among identical-revenue categories using untied bumped entries
+      for (int i = 0; i < rawCats.length; i++) {
+        final revI = rawCats[i].value.revenue;
+        final peers = [
+          for (int j = 0; j < rawCats.length; j++)
+            if ((rawCats[j].value.revenue - revI).abs() < 0.005) j,
+        ];
+        if (peers.length < 2) continue;
+        final unbumpedPeers = peers.where((j) => !bumped.contains(j)).toList();
+        final bumpedPeers = peers.where((j) => bumped.contains(j)).toList();
+        if (bumpedPeers.isNotEmpty && unbumpedPeers.isNotEmpty) {
+          final donors = bumped.where((idx) => !peers.contains(idx)).toList();
+          if (donors.length >= unbumpedPeers.length) {
+            for (int d = 0; d < unbumpedPeers.length; d++) {
+              roundedTenths[donors[d]] -= 1;
+              bumped.remove(donors[d]);
+              roundedTenths[unbumpedPeers[d]] += 1;
+              bumped.add(unbumpedPeers[d]);
+            }
+          }
+        }
       }
     }
     final categoryBreakdown = List<CategorySalesStat>.generate(rawCats.length, (i) {
@@ -1670,7 +1699,16 @@ class POSStore extends ChangeNotifier {
           (remoteKots) {
             if (currentUser == null) return;
             if (remoteKots.isNotEmpty) {
-              _kots = remoteKots;
+              final remoteMap = {for (final k in remoteKots) k.id: k};
+              final merged = <KOTTicket>[
+                for (final k in remoteKots)
+                  if (!_deletedKotIds.contains(k.id)) k,
+                for (final local in _kots)
+                  if (!remoteMap.containsKey(local.id) &&
+                      !_deletedKotIds.contains(local.id))
+                    local,
+              ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              _kots = merged;
               for (final k in _kots) {
                 offlineSync.saveKOT(k);
               }
@@ -3514,13 +3552,16 @@ class POSStore extends ChangeNotifier {
     double? refundAmount,
   }) async {
     if (!_canSettle) return null;
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty) return null;
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx < 0) return null;
     final current = _orders[idx];
     if (current.isReturned || current.isOpen) return null;
 
-    final cleanReason = reason.trim().isEmpty ? 'Guest Refund / Return' : reason.trim();
-    final refund = (refundAmount ?? current.total).clamp(0.0, current.total);
+    final rawRefund = refundAmount ?? current.total;
+    if (!rawRefund.isFinite || rawRefund <= 0) return null;
+    final refund = rawRefund.clamp(0.0, current.total);
 
     // Restore stock for returned order items once
     final alreadyRestored =
@@ -3542,6 +3583,14 @@ class POSStore extends ChangeNotifier {
     if (toRestore.isNotEmpty) {
       await _restoreStockForLineItems(toRestore);
     }
+
+    // Clear linked KOTs so orphaned tickets cannot trigger a second stock restore
+    final linkedKots = _kots.where((k) => k.orderId == orderId).toList();
+    for (final lk in linkedKots) {
+      _deletedKotIds.add(lk.id);
+      if (isInitialized) await offlineSync.deleteKOT(lk.id);
+    }
+    _kots = _kots.where((k) => k.orderId != orderId).toList();
 
     final returned = current.copyWith(
       status: 'returned',
@@ -4857,8 +4906,10 @@ class POSStore extends ChangeNotifier {
     final target = _kots.where((k) => k.id == kotId).firstOrNull;
     if (target == null) return false;
 
-    // Only restore stock if the parent order has not already restored it.
-    if (!_deletedOrderIds.contains(target.orderId)) {
+    // Only restore stock if the parent order has not already restored it (deleted or returned).
+    final parentReturned =
+        _orders.any((o) => o.id == target.orderId && o.isReturned);
+    if (!_deletedOrderIds.contains(target.orderId) && !parentReturned) {
       final restoredForOrder =
           _restoredQtyByOrderId.putIfAbsent(target.orderId, () => {});
       await _restoreStockForLineItems(
@@ -4874,6 +4925,7 @@ class POSStore extends ChangeNotifier {
       );
     }
 
+    _deletedKotIds.add(kotId);
     _cancelledKotsCount += 1;
     _kots = _kots.where((k) => k.id != kotId).toList();
     if (isInitialized) {

@@ -482,74 +482,82 @@ class MainLayout extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 12),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    store.settings.restaurantName ==
-                                            'DEYVEE HOTEL'
-                                        ? 'Deyvee Hotel Restaurant'
-                                        : store.settings.restaurantName,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: StitchColors.textDark,
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: (MediaQuery.of(context).size.width - 102)
+                                      .clamp(160.0, 520.0),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      store.settings.restaurantName ==
+                                              'DEYVEE HOTEL'
+                                          ? 'Deyvee Hotel Restaurant'
+                                          : store.settings.restaurantName,
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: StitchColors.textDark,
+                                      ),
                                     ),
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: store.transportMode ==
-                                                  SyncTransportMode.cloudInternet
-                                              ? StitchColors.success
-                                              : (store.transportMode ==
-                                                      SyncTransportMode
-                                                          .wifiLanFailover
-                                                  ? StitchColors.warning
-                                                  : StitchColors.error),
-                                          shape: BoxShape.circle,
+                                    Wrap(
+                                      spacing: 4,
+                                      runSpacing: 2,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: BoxDecoration(
+                                                color: store.transportMode ==
+                                                        SyncTransportMode
+                                                            .cloudInternet
+                                                    ? StitchColors.success
+                                                    : (store.transportMode ==
+                                                            SyncTransportMode
+                                                                .wifiLanFailover
+                                                        ? StitchColors.warning
+                                                        : StitchColors.error),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              store.syncModeLabel,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: store.transportMode ==
+                                                        SyncTransportMode
+                                                            .cloudInternet
+                                                    ? StitchColors.success
+                                                    : (store.transportMode ==
+                                                            SyncTransportMode
+                                                                .wifiLanFailover
+                                                        ? StitchColors.warning
+                                                        : StitchColors.error),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        store.syncModeLabel,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: store.transportMode ==
-                                                  SyncTransportMode.cloudInternet
-                                              ? StitchColors.success
-                                              : (store.transportMode ==
-                                                      SyncTransportMode
-                                                          .wifiLanFailover
-                                                  ? StitchColors.warning
-                                                  : StitchColors.error),
+                                        Text(
+                                          '· ${_roleLabel(user)}',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: StitchColors.textMuted,
+                                          ),
                                         ),
-                                      ),
-                                      const Text(
-                                        ' · ',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: StitchColors.outline,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      Text(
-                                        _roleLabel(user),
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: StitchColors.textMuted,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),

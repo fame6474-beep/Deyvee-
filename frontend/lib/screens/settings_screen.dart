@@ -196,27 +196,43 @@ class SettingsScreen extends StatelessWidget {
                           height: 1, color: StitchColors.outlineVariant),
                       itemBuilder: (context, idx) {
                         final o = store.orders[idx];
+                        final statusLabel = o.isReturned
+                            ? 'Returned (Refund ₹${o.refundAmount.toStringAsFixed(0)} · ${o.returnReason})'
+                            : (o.isDue
+                                ? 'Due Credit (₹${o.dueAmount.toStringAsFixed(0)} pending)'
+                                : (o.isOpen ? 'Open Table' : o.paymentMethod));
                         return ListTile(
                           leading: Icon(
-                            o.syncedToFirebase
-                                ? Icons.cloud_done
-                                : Icons.receipt_long,
-                            color: o.syncedToFirebase
-                                ? StitchColors.success
-                                : StitchColors.primary,
+                            o.isReturned
+                                ? Icons.assignment_return
+                                : (o.syncedToFirebase
+                                    ? Icons.cloud_done
+                                    : Icons.receipt_long),
+                            color: o.isReturned
+                                ? StitchColors.error
+                                : (o.syncedToFirebase
+                                    ? StitchColors.success
+                                    : StitchColors.primary),
                           ),
                           title: Text(
                             '${o.id} · ${o.tableNumber} · ₹${o.total.toStringAsFixed(2)}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w700,
-                              color: StitchColors.textDark,
+                              decoration: o.isReturned
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                              color: o.isReturned
+                                  ? StitchColors.textMuted
+                                  : StitchColors.textDark,
                             ),
                           ),
                           subtitle: Text(
-                            '${o.paymentMethod} · ${DateFormat("dd MMM, hh:mm a").format(o.createdAt)}',
-                            style: const TextStyle(
+                            '$statusLabel · ${DateFormat("dd MMM, hh:mm a").format(o.createdAt)}',
+                            style: TextStyle(
                               fontSize: 12.5,
-                              color: StitchColors.textMuted,
+                              color: o.isReturned
+                                  ? StitchColors.error
+                                  : StitchColors.textMuted,
                             ),
                           ),
                           trailing: OutlinedButton.icon(
@@ -329,7 +345,34 @@ class _StaffAccountsCard extends StatelessWidget {
                       tooltip: 'Delete Staff',
                       icon: const Icon(Icons.delete_outline,
                           color: StitchColors.error),
-                      onPressed: () => store.deleteStaff(s.id),
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Delete Staff Account?'),
+                            content: Text(
+                              'Are you sure you want to remove ${s.name} (${s.role.label})? Their PIN will immediately stop working.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: StitchColors.error,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Delete Staff'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          await store.deleteStaff(s.id);
+                        }
+                      },
                     ),
                   ],
                 ],

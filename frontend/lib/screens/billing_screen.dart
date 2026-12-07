@@ -637,43 +637,37 @@ class _BillingScreenState extends State<BillingScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    'All',
-                    'Open',
-                    'Due',
-                    'Returned',
-                    'UPI',
-                    'Cash',
-                    'Card',
-                    'Split',
-                  ].map((mode) {
-                    final active = _paymentFilter == mode;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(
-                          mode == 'Open'
-                              ? 'Open Tables'
-                              : (mode == 'Due' ? 'Due Credit' : mode),
-                          style: TextStyle(
-                            color:
-                                active ? Colors.white : StitchColors.textDark,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        selected: active,
-                        selectedColor: StitchColors.primary,
-                        backgroundColor: StitchColors.surfaceWhite,
-                        checkmarkColor: Colors.white,
-                        onSelected: (_) =>
-                            setState(() => _paymentFilter = mode),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  'All',
+                  'Open',
+                  'Due',
+                  'Returned',
+                  'UPI',
+                  'Cash',
+                  'Card',
+                  'Split',
+                ].map((mode) {
+                  final active = _paymentFilter == mode;
+                  return ChoiceChip(
+                    label: Text(
+                      mode == 'Open'
+                          ? 'Open Tables'
+                          : (mode == 'Due' ? 'Due Credit' : mode),
+                      style: TextStyle(
+                        color: active ? Colors.white : StitchColors.textDark,
+                        fontWeight: FontWeight.w600,
                       ),
-                    );
-                  }).toList(),
-                ),
+                    ),
+                    selected: active,
+                    selectedColor: StitchColors.primary,
+                    backgroundColor: StitchColors.surfaceWhite,
+                    checkmarkColor: Colors.white,
+                    onSelected: (_) => setState(() => _paymentFilter = mode),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 12),
               Expanded(
@@ -829,7 +823,7 @@ class _BillingScreenState extends State<BillingScreen> {
           return SingleChildScrollView(
             child: Column(
               children: [
-                SizedBox(height: 440, child: leftList),
+                SizedBox(height: 495, child: leftList),
                 const SizedBox(height: 16),
                 detailPane,
               ],
@@ -1242,48 +1236,77 @@ class _BillingScreenState extends State<BillingScreen> {
                       final reasonCtrl = TextEditingController();
                       final refundCtrl = TextEditingController(
                           text: order.total.toStringAsFixed(2));
+                      String? reasonErr;
+                      String? refundErr;
                       final ok = await showDialog<bool>(
                         context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: Text('Sales Return · ${order.id}'),
-                          content: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              TextField(
-                                controller: refundCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                        decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Refund Amount (₹)',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
+                        builder: (ctx) => StatefulBuilder(
+                          builder: (ctx, setModalState) => AlertDialog(
+                            title: Text('Sales Return · ${order.id}'),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TextField(
+                                  controller: refundCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                  onChanged: (_) =>
+                                      setModalState(() => refundErr = null),
+                                  decoration: InputDecoration(
+                                    labelText: 'Refund Amount (₹)',
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                    errorText: refundErr,
+                                  ),
                                 ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: reasonCtrl,
+                                  onChanged: (_) =>
+                                      setModalState(() => reasonErr = null),
+                                  decoration: InputDecoration(
+                                    labelText: 'Return Reason *',
+                                    hintText: 'e.g. Wrong dish, Cold food',
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                    errorText: reasonErr,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
                               ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: reasonCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Return Reason *',
-                                  hintText: 'e.g. Wrong dish, Cold food',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                    backgroundColor: StitchColors.error,
+                                    foregroundColor: Colors.white),
+                                onPressed: () {
+                                  final reason = reasonCtrl.text.trim();
+                                  final parsedRefund =
+                                      double.tryParse(refundCtrl.text.trim());
+                                  if (reason.isEmpty) {
+                                    setModalState(() => reasonErr =
+                                        'Return reason is required');
+                                    return;
+                                  }
+                                  if (parsedRefund == null ||
+                                      !parsedRefund.isFinite ||
+                                      parsedRefund <= 0 ||
+                                      parsedRefund > order.total + 0.01) {
+                                    setModalState(() => refundErr =
+                                        'Enter refund between ₹1 and ₹${order.total.toStringAsFixed(2)}');
+                                    return;
+                                  }
+                                  Navigator.pop(ctx, true);
+                                },
+                                child: const Text('Confirm Refund'),
                               ),
                             ],
                           ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('Cancel'),
-                            ),
-                            ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                  backgroundColor: StitchColors.error),
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('Confirm Refund'),
-                            ),
-                          ],
                         ),
                       );
                       if (ok != true) return;

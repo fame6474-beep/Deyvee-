@@ -19,12 +19,19 @@ class _POSScreenState extends State<POSScreen> {
   late bool _showTableFirst;
   String _tableFilter = 'All'; // 'All' | 'Occupied' | 'Available'
   String _zoneFilter = 'All';
+  final _tableBoardScrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
     final role = context.read<POSStore>().currentUser?.role;
     _showTableFirst = role == UserRole.waiter;
+  }
+
+  @override
+  void dispose() {
+    _tableBoardScrollCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _onWaiterTableSelected(
@@ -368,7 +375,9 @@ class _POSScreenState extends State<POSScreen> {
                 ? 3
                 : (constraints.maxWidth >= 480 ? 2 : 1));
         return CustomScrollView(
-          primary: true,
+          key: ValueKey('board-$_zoneFilter-$_tableFilter'),
+          controller: _tableBoardScrollCtrl,
+          primary: false,
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
@@ -473,8 +482,12 @@ class _POSScreenState extends State<POSScreen> {
                               return ChoiceChip(
                                 label: Text(f),
                                 selected: _tableFilter == f,
-                                onSelected: (_) =>
-                                    setState(() => _tableFilter = f),
+                                onSelected: (_) {
+                                  setState(() => _tableFilter = f);
+                                  if (_tableBoardScrollCtrl.hasClients) {
+                                    _tableBoardScrollCtrl.jumpTo(0);
+                                  }
+                                },
                               );
                             }).toList(),
                           ),
@@ -490,7 +503,12 @@ class _POSScreenState extends State<POSScreen> {
                         return FilterChip(
                           label: Text(z == 'All' ? 'All Zones' : z),
                           selected: selected,
-                          onSelected: (_) => setState(() => _zoneFilter = z),
+                          onSelected: (_) {
+                            setState(() => _zoneFilter = z);
+                            if (_tableBoardScrollCtrl.hasClients) {
+                              _tableBoardScrollCtrl.jumpTo(0);
+                            }
+                          },
                         );
                       }).toList(),
                     ),
@@ -499,7 +517,7 @@ class _POSScreenState extends State<POSScreen> {
               ),
             ),
             for (final zone in activeZones) ...[
-              Builder(builder: (_) {
+              ...() {
                 final zoneTables = allTables.where((t) {
                   if (store.areaForTable(t) != zone) return false;
                   final isOccupied = store.openOrderForTable(t) != null;
@@ -508,56 +526,56 @@ class _POSScreenState extends State<POSScreen> {
                   return true;
                 }).toList();
                 if (zoneTables.isEmpty) {
-                  return const SliverToBoxAdapter(child: SizedBox.shrink());
+                  return const <Widget>[];
                 }
-                return SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(24, 6, 24, 14),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate([
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
-                          children: [
-                            Text(
-                              zone,
+                return <Widget>[
+                  SliverPadding(
+                    key: ValueKey('zone-hdr-$zone'),
+                    padding: const EdgeInsets.fromLTRB(24, 6, 24, 10),
+                    sliver: SliverToBoxAdapter(
+                      child: Row(
+                        children: [
+                          Text(
+                            zone,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: StitchColors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${zoneTables.length} tables',
                               style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: StitchColors.primary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: StitchColors.textMuted,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: StitchColors.surfaceLow,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                '${zoneTables.length} tables',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: StitchColors.textMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: zoneTables.length,
-                        gridDelegate:
-                            SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: cols,
-                          mainAxisExtent: 158,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                        ),
-                        itemBuilder: (_, idx) {
+                    ),
+                  ),
+                  SliverPadding(
+                    key: ValueKey('zone-grid-$zone'),
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+                    sliver: SliverGrid(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        mainAxisExtent: 158,
+                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 14,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (_, idx) {
                           final t = zoneTables[idx];
                           final openOrder = store.openOrderForTable(t);
                           final isOccupied = openOrder != null;
@@ -575,6 +593,7 @@ class _POSScreenState extends State<POSScreen> {
                               0;
 
                           return Opacity(
+                            key: ValueKey('table-tile-$t'),
                             opacity: restrictedArea ? 0.55 : 1.0,
                             child: Material(
                               color: vis.bg,
@@ -753,11 +772,12 @@ class _POSScreenState extends State<POSScreen> {
                             ),
                           );
                         },
+                        childCount: zoneTables.length,
                       ),
-                    ]),
+                    ),
                   ),
-                );
-              }),
+                ];
+              }(),
             ],
           ],
         );
@@ -775,7 +795,10 @@ class _POSScreenState extends State<POSScreen> {
     final width = MediaQuery.of(context).size.width;
     final height = MediaQuery.of(context).size.height;
     if (width >= 940) {
-      final cartViewportHeight = (height - 156).clamp(440.0, 960.0);
+      final bannerOffset =
+          store.transportMode == SyncTransportMode.wifiLanFailover ? 34.0 : 0.0;
+      final cartViewportHeight =
+          (height - 158.0 - bannerOffset).clamp(420.0, 960.0);
       return Padding(
         padding: const EdgeInsets.all(20),
         child: Row(
@@ -1132,38 +1155,33 @@ class _ProductGridState extends State<ProductGrid> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: SizedBox(
-                        height: 42,
-                        child: TextField(
-                          key: ValueKey('menu-search-$_searchFieldVersion'),
-                          controller: _searchCtrl,
-                          onChanged: (val) => store.setSearchQuery(val),
-                          decoration: const InputDecoration(
-                            hintText:
-                                'Search dish name (e.g. Fish, Chicken, Meals)...',
-                            prefixIcon:
-                                Icon(Icons.search, color: StitchColors.outline),
-                            contentPadding: EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 8),
-                          ),
+                LayoutBuilder(
+                  builder: (ctx, box) {
+                    final searchBox = SizedBox(
+                      height: 42,
+                      child: TextField(
+                        key: ValueKey('menu-search-$_searchFieldVersion'),
+                        controller: _searchCtrl,
+                        onChanged: (val) => store.setSearchQuery(val),
+                        decoration: const InputDecoration(
+                          hintText:
+                              'Search dish name (e.g. Fish, Chicken, Meals)...',
+                          prefixIcon:
+                              Icon(Icons.search, color: StitchColors.outline),
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 155,
+                    );
+                    final shortCodeBox = SizedBox(
                       height: 42,
                       child: TextField(
                         controller: _shortCodeCtrl,
                         onSubmitted: (_) => _submitShortCode(context, store),
                         decoration: InputDecoration(
-                          hintText: 'Short Code',
+                          hintText: 'Code #101',
                           prefixIcon: const Icon(Icons.tag,
-                              size: 17, color: StitchColors.primary),
+                              size: 16, color: StitchColors.primary),
                           suffixIcon: IconButton(
                             tooltip: 'Quick Add by Short Code',
                             icon: const Icon(Icons.add_circle,
@@ -1174,9 +1192,8 @@ class _ProductGridState extends State<ProductGrid> {
                               horizontal: 8, vertical: 8),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
+                    );
+                    final clearBtn = SizedBox(
                       height: 42,
                       child: OutlinedButton(
                         onPressed: () {
@@ -1190,8 +1207,34 @@ class _ProductGridState extends State<ProductGrid> {
                         },
                         child: const Text('Clear'),
                       ),
-                    ),
-                  ],
+                    );
+
+                    if (box.maxWidth < 560) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          searchBox,
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: shortCodeBox),
+                              const SizedBox(width: 8),
+                              clearBtn,
+                            ],
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(flex: 3, child: searchBox),
+                        const SizedBox(width: 8),
+                        SizedBox(width: 170, child: shortCodeBox),
+                        const SizedBox(width: 8),
+                        clearBtn,
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -2085,7 +2128,7 @@ class _CartSectionState extends State<CartSection> {
         store.cart.fold<int>(0, (s, item) => s + item.quantity);
 
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: StitchColors.surfaceWhite,
         borderRadius: BorderRadius.circular(14),
@@ -2096,30 +2139,28 @@ class _CartSectionState extends State<CartSection> {
           final useUnifiedScroll = constraints.maxHeight < 420;
           final headerWidgets = <Widget>[
             // Petpooja Order Type Tabs (Dine In | Delivery | Pick Up | Advance)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: ['Dine In', 'Delivery', 'Pick Up', 'Advance Order']
-                    .map((ot) {
-                  final active = store.activeOrderType == ot;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(
-                        ot == 'Advance Order' ? 'Advance' : ot,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: active ? Colors.white : StitchColors.textDark,
-                        ),
-                      ),
-                      selected: active,
-                      selectedColor: StitchColors.primary,
-                      onSelected: (_) => store.setOrderType(ot),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children:
+                  ['Dine In', 'Delivery', 'Pick Up', 'Advance Order'].map((ot) {
+                final active = store.activeOrderType == ot;
+                return ChoiceChip(
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text(
+                    ot == 'Advance Order' ? 'Advance' : ot,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: active ? Colors.white : StitchColors.textDark,
                     ),
-                  );
-                }).toList(),
-              ),
+                  ),
+                  selected: active,
+                  selectedColor: StitchColors.primary,
+                  onSelected: (_) => store.setOrderType(ot),
+                );
+              }).toList(),
             ),
             const SizedBox(height: 8),
 
@@ -3463,22 +3504,70 @@ class _CartSectionState extends State<CartSection> {
                   height: 44,
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    onPressed: store.cart.isEmpty
+                    onPressed: (store.cart.isEmpty && openTableOrder == null)
                         ? null
                         : () async {
+                            // Proforma eBill preview for an existing open running table (no settlement / deduction)
+                            if (store.cart.isEmpty && openTableOrder != null) {
+                              await DigitalEBillDialog.show(
+                                  context, openTableOrder);
+                              return;
+                            }
                             if (_paymentMethod == 'Due' &&
                                 (store.customerName.trim().isEmpty ||
                                     store.customerPhone.trim().isEmpty)) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   backgroundColor: StitchColors.error,
-                                  content: Text('Add Guest Name & Phone for Due bill.'),
+                                  content: Text(
+                                      'Add Guest Name & Phone for Due bill.'),
                                 ),
                               );
                               return;
                             }
+                            if (_paymentMethod == 'Cash' &&
+                                !_isComplimentary &&
+                                _cashTenderedCtrl.text.trim().isNotEmpty) {
+                              final parsedCash = double.tryParse(
+                                  _cashTenderedCtrl.text.trim());
+                              if (parsedCash == null ||
+                                  !parsedCash.isFinite ||
+                                  parsedCash + 0.005 < store.cartGrandTotal) {
+                                final shortAmt = (store.cartGrandTotal -
+                                        (parsedCash ?? 0.0))
+                                    .clamp(0.0, store.cartGrandTotal);
+                                setState(() => _cashError =
+                                    'Short ₹${shortAmt.toStringAsFixed(2)} — must cover ₹${store.cartGrandTotal.toStringAsFixed(2)}');
+                                return;
+                              }
+                            }
+                            final modeDesc = _isComplimentary
+                                ? 'Complimentary (₹0)'
+                                : (_paymentMethod == 'Part'
+                                    ? 'Part (Cash + $_partSecondaryMethod)'
+                                    : _paymentMethod);
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Confirm Payment & Send eBill'),
+                                content: Text(
+                                  'Settle ₹${(_isComplimentary ? 0.0 : store.cartGrandTotal).toStringAsFixed(2)} via $modeDesc for ${store.activeTable} and generate digital eBill?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Confirm Pay & eBill'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true || !context.mounted) return;
                             final isPart = _paymentMethod == 'Part';
                             final breakdown = isPart
                                 ? _buildPartBreakdown(store.cartGrandTotal)
@@ -3500,8 +3589,15 @@ class _CartSectionState extends State<CartSection> {
                             setState(() => _isComplimentary = false);
                             await DigitalEBillDialog.show(context, order);
                           },
-                    icon: const Icon(Icons.share_outlined, size: 17),
-                    label: const Text('eBill'),
+                    icon: const Icon(Icons.share_outlined, size: 16),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        (store.cart.isEmpty && openTableOrder != null)
+                            ? 'Open eBill'
+                            : 'Pay & eBill',
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
