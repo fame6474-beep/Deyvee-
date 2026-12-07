@@ -963,6 +963,8 @@ class _CustomerQRMenuPreviewDialogState
   final _guestPhoneCtrl = TextEditingController();
   bool _submitting = false;
   String? _lastOrderId;
+  String? _phoneError;
+  String? _submitError;
 
   @override
   void dispose() {
@@ -1133,15 +1135,30 @@ class _CustomerQRMenuPreviewDialogState
               child: TextField(
                 controller: _guestPhoneCtrl,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
+                onChanged: (_) {
+                  if (_phoneError != null) setState(() => _phoneError = null);
+                },
+                decoration: InputDecoration(
                   labelText: 'Mobile (For Loyalty)',
                   isDense: true,
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  errorText: _phoneError,
                 ),
               ),
             ),
           ],
         ),
+        if (_submitError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _submitError!,
+            style: const TextStyle(
+              color: Color(0xFFBA1A1A),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ],
     );
 
@@ -1150,19 +1167,38 @@ class _CustomerQRMenuPreviewDialogState
       onPressed: (_guestCart.isEmpty || _submitting)
           ? null
           : () async {
-              setState(() => _submitting = true);
-              final order = await store.submitCustomerQROrder(
-                tableNumber: widget.tableNumber,
-                items: List<CartItem>.from(_guestCart),
-                guestName: _guestNameCtrl.text.trim(),
-                guestPhone: _guestPhoneCtrl.text.trim(),
-              );
+              final phone = _guestPhoneCtrl.text.trim();
+              if (!POSStore.isValidOptionalPhone(phone)) {
+                setState(() => _phoneError = 'Enter valid 10–13 digit mobile');
+                return;
+              }
+              setState(() {
+                _submitting = true;
+                _submitError = null;
+              });
+              String? placedId;
+              if (store.currentUser != null) {
+                final order = await store.submitCustomerQROrder(
+                  tableNumber: widget.tableNumber,
+                  items: List<CartItem>.from(_guestCart),
+                  guestName: _guestNameCtrl.text.trim(),
+                  guestPhone: phone,
+                );
+                placedId = order?.id;
+              } else {
+                placedId = await store.submitGuestQrOrder(
+                  tableNumber: widget.tableNumber,
+                  items: List<CartItem>.from(_guestCart),
+                  guestName: _guestNameCtrl.text.trim(),
+                  guestPhone: phone,
+                );
+              }
               if (!context.mounted) return;
               if (!widget.embeddedPage) {
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(order != null
+                    content: Text(placedId != null
                         ? 'QR Self-Order sent to Kitchen for ${widget.tableNumber}!'
                         : 'Could not place QR self-order.'),
                   ),
@@ -1170,9 +1206,12 @@ class _CustomerQRMenuPreviewDialogState
               } else {
                 setState(() {
                   _submitting = false;
-                  if (order != null) {
+                  if (placedId != null) {
                     _guestCart.clear();
-                    _lastOrderId = order.id;
+                    _lastOrderId = placedId;
+                  } else {
+                    _submitError =
+                        'Unable to reach kitchen right now. Please notify a waiter.';
                   }
                 });
               }

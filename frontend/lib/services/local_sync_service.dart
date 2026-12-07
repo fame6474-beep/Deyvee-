@@ -364,6 +364,61 @@ class LocalStateSyncService {
     return const [];
   }
 
+  Future<bool> submitGuestQrOrder(Map<String, dynamic> qrOrder) async {
+    final endpoint = _resolveEndpoint('/api/qr-order');
+    if (endpoint == null) return false;
+    try {
+      final res = await http
+          .post(
+            endpoint,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(qrOrder),
+          )
+          .timeout(const Duration(seconds: 3));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchPendingQrOrders() async {
+    final endpoint = _resolveEndpoint('/api/qr-orders');
+    if (endpoint == null || !hasAuthToken) return const [];
+    try {
+      final res = await http
+          .get(endpoint, headers: _authHeaders())
+          .timeout(const Duration(seconds: 2));
+      if (res.statusCode == 401) {
+        setAuthToken(null);
+        onUnauthorized?.call();
+        return const [];
+      }
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map && decoded['orders'] is List) {
+        return (decoded['orders'] as List)
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> ackQrOrder(String id) async {
+    final endpoint = _resolveEndpoint('/api/qr-orders/ack');
+    if (endpoint == null || !hasAuthToken || id.isEmpty) return;
+    try {
+      await http
+          .post(
+            endpoint,
+            headers: _authHeaders(jsonContent: true),
+            body: jsonEncode({'id': id}),
+          )
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
   Future<String?> uploadDishImage(Uint8List bytes, String filename) async {
     final endpoint = _resolveEndpoint('/api/upload-image');
     if (endpoint == null || !hasAuthToken) return null;

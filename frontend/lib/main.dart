@@ -51,6 +51,18 @@ class RootGate extends StatelessWidget {
         body: Center(child: CircularProgressIndicator()),
       );
     }
+    final guestTable = Uri.base.queryParameters['table']?.trim();
+    if (guestTable != null && guestTable.isNotEmpty) {
+      final matchedTable = store.restaurantTables
+          .where((t) => t.toLowerCase() == guestTable.toLowerCase())
+          .firstOrNull;
+      if (matchedTable != null) {
+        return CustomerQRMenuPreviewDialog(
+          tableNumber: matchedTable,
+          embeddedPage: true,
+        );
+      }
+    }
     if (store.currentUser == null) {
       return const LoginScreen();
     }

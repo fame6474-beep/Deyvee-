@@ -30,11 +30,13 @@ LOCKOUT_SECONDS = 60
 _STATE_LOCK = threading.Lock()
 _SHARED_REVISION = 0
 _SHARED_STATE = None
+_QR_ORDERS = []
 
 _AUTH_LOCK = threading.Lock()
 _STAFF_CREDENTIALS = []
 _SESSIONS = {}  # token -> {"userId": str, "role": str, "name": str, "email": str, "expiresAt": float}
 _FAILED_ATTEMPTS = {}  # ip -> {"count": int, "lockedUntil": float}
+_QR_RATE_LIMIT = {}  # ip -> [timestamps]
 
 DEFAULT_STAFF_CREDENTIALS = [
     {
@@ -369,6 +371,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(404, {"error": "Image not found"})
             return
 
+        if parsed.path == "/api/qr-orders":
+            if self._require_session(parsed) is None:
+                return
+            with _STATE_LOCK:
+                pending = [q for q in _QR_ORDERS if q.get("status") == "pending_qr"]
+            self._send_json(200, {"ok": True, "orders": pending})
+            return
+
         if parsed.path == "/api/state":
             sess = self._require_session(parsed)
             if sess is None:
@@ -552,6 +562,64 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "path": f"/dish_images/{safe_filename}"})
             except Exception as exc:
                 self._send_json(400, {"error": f"Invalid upload payload: {exc}"})
+            return
+
+        if parsed.path == "/api/qr-order":
+            payload, err = self._read_json_body(max_bytes=64 * 1024)
+            if err:
+                self._send_json(*err)
+                return
+            client_ip = self.client_address[0]
+            now = time.time()
+            with _STATE_LOCK:
+                recent = [t for t in _QR_RATE_LIMIT.get(client_ip, []) if now - t < 60]
+                if len(recent) >= 15:
+                    self._send_json(429, {"error": "Too many QR orders from this device. Please wait a minute."})
+                    return
+                recent.append(now)
+                _QR_RATE_LIMIT[client_ip] = recent
+
+                table_number = str(payload.get("tableNumber") or "").strip()
+                items = payload.get("items")
+                if not table_number or not isinstance(items, list) or not items:
+                    self._send_json(400, {"error": "Valid tableNumber and items are required"})
+                    return
+                if isinstance(_SHARED_STATE, dict) and isinstance(_SHARED_STATE.get("tables"), list):
+                    valid_tables = [str(t) for t in _SHARED_STATE["tables"]]
+                    if valid_tables and table_number not in valid_tables:
+                        self._send_json(400, {"error": "Unknown table"})
+                        return
+                qr_id = str(payload.get("id") or f"QR-{secrets.token_hex(3).upper()}")
+                if any(q.get("id") == qr_id for q in _QR_ORDERS):
+                    self._send_json(200, {"ok": True, "id": qr_id})
+                    return
+                _QR_ORDERS.append({
+                    "id": qr_id,
+                    "tableNumber": table_number,
+                    "items": items[:50],
+                    "subtotal": float(payload.get("subtotal") or 0),
+                    "guestName": str(payload.get("guestName") or "")[:60],
+                    "guestPhone": str(payload.get("guestPhone") or "")[:20],
+                    "createdAt": str(payload.get("createdAt") or ""),
+                    "status": "pending_qr",
+                })
+            self._send_json(200, {"ok": True, "id": qr_id})
+            return
+
+        if parsed.path == "/api/qr-orders/ack":
+            if self._require_session(parsed) is None:
+                return
+            payload, err = self._read_json_body(max_bytes=8 * 1024)
+            if err:
+                self._send_json(*err)
+                return
+            qr_id = str(payload.get("id") or "").strip()
+            with _STATE_LOCK:
+                for q in _QR_ORDERS:
+                    if q.get("id") == qr_id:
+                        q["status"] = "accepted"
+                        break
+            self._send_json(200, {"ok": True})
             return
 
         if parsed.path != "/api/state":

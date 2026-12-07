@@ -1324,4 +1324,58 @@ void main() {
     expect(find.textContaining('Promo Coupons'), findsNothing);
     expect(find.text('Guest CRM (0)'), findsOneWidget);
   });
+
+  testWidgets('Table QR guest menu works without staff login using write-only submission',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    final dish = store.allProducts.first;
+
+    // Guest QR rejects unknown tables and invalid phone numbers
+    expect(
+      await store.submitGuestQrOrder(
+        tableNumber: 'FakeTable',
+        items: [CartItem(product: dish)],
+      ),
+      isNull,
+    );
+    expect(
+      await store.submitGuestQrOrder(
+        tableNumber: 'Table 1',
+        items: [CartItem(product: dish)],
+        guestPhone: '123',
+      ),
+      isNull,
+    );
+    final qrId = await store.submitGuestQrOrder(
+      tableNumber: 'Table 1',
+      items: [CartItem(product: dish)],
+      guestName: 'Guest',
+      guestPhone: '9847012345',
+    );
+    expect(qrId, startsWith('QR-'));
+
+    // Embedded Table QR Digital Menu renders cleanly for unauthenticated guest
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(
+          home: CustomerQRMenuPreviewDialog(
+            tableNumber: 'Table 1',
+            embeddedPage: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Table Self-Ordering • Table 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

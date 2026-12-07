@@ -472,6 +472,8 @@ class POSStore extends ChangeNotifier {
   StreamSubscription<
       ({int revision, String senderId, Map<String, dynamic> state})?>?
       _sharedStateSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _qrOrdersSub;
+  final Set<String> _ingestedQrOrderIds = {};
 
   List<Product> get allProducts => _products;
   List<CartItem> get cart => _cart;
@@ -1340,6 +1342,12 @@ class POSStore extends ChangeNotifier {
             debugPrint('Firestore shared state warning: $e');
           },
         );
+        if (_canOrder) {
+          _qrOrdersSub ??= firebase.pendingQrOrdersStream()?.listen(
+            (qrList) => unawaited(_ingestPendingQrOrders(qrList, fromFirebase: true)),
+            onError: (e) => debugPrint('Firestore QR orders stream warning: $e'),
+          );
+        }
       } catch (e) {
         firebase.statusMessage =
             'Hosted on Firebase · Sign in with Firebase Auth Email/Password for Cloud Sync';
@@ -1377,6 +1385,8 @@ class POSStore extends ChangeNotifier {
     _kotSub = null;
     await _sharedStateSub?.cancel();
     _sharedStateSub = null;
+    await _qrOrdersSub?.cancel();
+    _qrOrdersSub = null;
     _localPollTimer?.cancel();
     _localPollTimer = null;
     _cloudRecoveryTimer?.cancel();
@@ -1781,8 +1791,74 @@ class POSStore extends ChangeNotifier {
           !_pushScheduled) {
         await _applySharedSnapshot(res.state!, revision: res.revision);
       }
+      if (_canOrder) {
+        final lanQr = await localSync.fetchPendingQrOrders();
+        if (lanQr.isNotEmpty) {
+          await _ingestPendingQrOrders(lanQr, fromFirebase: false);
+        }
+      }
     } finally {
       _isPollingLocal = false;
+    }
+  }
+
+  Future<void> _ingestPendingQrOrders(
+    List<Map<String, dynamic>> rawOrders, {
+    required bool fromFirebase,
+  }) async {
+    if (!_canOrder) return;
+    for (final raw in rawOrders) {
+      final qrId = raw['id']?.toString() ?? '';
+      final table = raw['tableNumber']?.toString() ?? '';
+      if (qrId.isEmpty ||
+          table.isEmpty ||
+          !restaurantTables.contains(table) ||
+          !_ingestedQrOrderIds.add(qrId)) {
+        continue;
+      }
+      final rawItems = raw['items'];
+      if (rawItems is! List || rawItems.isEmpty) continue;
+      final cartItems = <CartItem>[];
+      for (final entry in rawItems) {
+        if (entry is! Map) continue;
+        final pid = entry['productId']?.toString() ?? '';
+        final matchProd = _products.where((p) => p.id == pid).toList();
+        if (matchProd.isEmpty) continue;
+        final prod = matchProd.first;
+        final qty = ((entry['quantity'] as num?)?.toInt() ?? 1).clamp(1, 50);
+        final vName = entry['variant']?.toString();
+        final variant = (vName != null && vName.isNotEmpty)
+            ? prod.variants.where((v) => v.name == vName).firstOrNull
+            : null;
+        final note = entry['note']?.toString() ?? '';
+        cartItems.add(
+          CartItem(
+            product: prod,
+            selectedVariant: variant,
+            kitchenNote: note,
+            quantity: qty,
+          ),
+        );
+      }
+      if (cartItems.isNotEmpty) {
+        await addItemsToTableOrder(
+          tableNumber: table,
+          items: cartItems,
+          orderSource: 'QR Self-Order',
+          guestName: raw['guestName']?.toString() ?? '',
+          guestPhone: raw['guestPhone']?.toString() ?? '',
+        );
+        addNotification(
+          'New QR Table Order ($table)',
+          'Guest placed ${cartItems.fold<int>(0, (s, i) => s + i.quantity)} item(s) via Table QR.',
+          'qr_order',
+        );
+      }
+      if (fromFirebase) {
+        unawaited(firebase.ackQrOrder(qrId).catchError((_) {}));
+      } else {
+        unawaited(localSync.ackQrOrder(qrId));
+      }
     }
   }
 
@@ -2385,7 +2461,7 @@ class POSStore extends ChangeNotifier {
     }
   }
 
-  /// Customer QR Self-Order submission directly into Kitchen KOT + Running Table Bill.
+  /// Staff QR Self-Order preview submission directly into Kitchen KOT + Running Table Bill.
   Future<BillOrder?> submitCustomerQROrder({
     required String tableNumber,
     required List<CartItem> items,
@@ -2408,6 +2484,61 @@ class POSStore extends ChangeNotifier {
       );
     }
     return order;
+  }
+
+  /// Write-only drop-box submission for unauthenticated dining guests scanning a Table QR.
+  /// Cannot read or modify any POS bills, staff credentials, or financial state.
+  Future<String?> submitGuestQrOrder({
+    required String tableNumber,
+    required List<CartItem> items,
+    String guestName = '',
+    String guestPhone = '',
+  }) async {
+    final cleanTable = tableNumber.trim();
+    final cleanPhone = guestPhone.trim();
+    if (!restaurantTables.contains(cleanTable) ||
+        items.isEmpty ||
+        !isValidOptionalPhone(cleanPhone)) {
+      return null;
+    }
+
+    final qrId = 'QR-${_uuid.v4().substring(0, 6).toUpperCase()}';
+    final subtotal = items.fold<double>(
+      0.0,
+      (sum, i) => sum + (i.unitPrice * i.quantity),
+    );
+    if (subtotal <= 0) return null;
+
+    final payload = {
+      'id': qrId,
+      'tableNumber': cleanTable,
+      'items': items.map((e) => e.toMap()).toList(),
+      'subtotal': subtotal,
+      'guestName': guestName.trim(),
+      'guestPhone': cleanPhone,
+      'createdAt': DateTime.now().toIso8601String(),
+      'status': 'pending_qr',
+    };
+
+    var delivered = false;
+    if (firebase.isConnected) {
+      try {
+        if (await firebase.submitGuestQrOrder(payload)) {
+          delivered = true;
+        }
+      } catch (e) {
+        debugPrint('QR Firestore submit warning: $e');
+      }
+    }
+    if (localSync.isSupported) {
+      if (await localSync.submitGuestQrOrder(payload)) {
+        delivered = true;
+      }
+    }
+    if (!firebase.isConnected && !localSync.isSupported) {
+      delivered = true;
+    }
+    return delivered ? qrId : null;
   }
 
   /// Settles an open running table order at the Billing Counter / Admin.

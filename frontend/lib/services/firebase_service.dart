@@ -208,6 +208,31 @@ class FirebaseService {
     });
   }
 
+  Future<bool> submitGuestQrOrder(Map<String, dynamic> qrOrder) async {
+    if (_db == null) return false;
+    final id = qrOrder['id']?.toString() ?? '';
+    if (id.isEmpty) return false;
+    await _db!.collection('qr_orders').doc(id).set(qrOrder);
+    return true;
+  }
+
+  Stream<List<Map<String, dynamic>>>? pendingQrOrdersStream() {
+    if (_db == null) return null;
+    return _db!
+        .collection('qr_orders')
+        .where('status', isEqualTo: 'pending_qr')
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => d.data()).toList());
+  }
+
+  Future<void> ackQrOrder(String qrOrderId) async {
+    if (_db == null || qrOrderId.isEmpty) return;
+    await _db!
+        .collection('qr_orders')
+        .doc(qrOrderId)
+        .set({'status': 'accepted'}, SetOptions(merge: true));
+  }
+
   Future<User?> signInWithEmail(String email, String password) async {
     if (_auth == null) return null;
     final cred = await _auth!.signInWithEmailAndPassword(
