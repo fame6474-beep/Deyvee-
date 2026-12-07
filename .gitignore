@@ -1,0 +1,23 @@
+# Secrets & runtime state
+.env
+.env.*
+backend/pos_auth.json
+backend/pos_shared_state.json
+backend/dish_images/
+
+# Dependencies & caches
+node_modules/
+backend/node_modules/
+**/__pycache__/
+*.pyc
+.firebase/
+.dart_tool/
+frontend/.dart_tool/
+frontend/.flutter-plugins-dependencies
+
+# Build outputs & large binary exports
+build/
+frontend/build/
+*.pdf
+*.log
+.DS_Store

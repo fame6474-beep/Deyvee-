@@ -1,0 +1,1276 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:deviyee_hotel_restaurant/main.dart';
+import 'package:deviyee_hotel_restaurant/models/models.dart';
+import 'package:deviyee_hotel_restaurant/screens/billing_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/crm_vendors_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/inventory_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/login_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/pos_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/reports_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/settings_screen.dart';
+import 'package:deviyee_hotel_restaurant/screens/settlement_screen.dart';
+import 'package:deviyee_hotel_restaurant/services/pdf_export_service.dart';
+import 'package:deviyee_hotel_restaurant/state/pos_store.dart';
+import 'package:deviyee_hotel_restaurant/widgets/petpooja_dialogs.dart';
+import 'package:deviyee_hotel_restaurant/widgets/receipt_dialog.dart';
+
+void main() {
+  test('POSStore exposes 4 visible staff roles and hides Super Admin completely',
+      () async {
+    final store = POSStore();
+
+    expect(store.staffAccounts.length, 4);
+    expect(store.staffAccounts.any((u) => u.role.isHidden), isFalse);
+    expect(
+      store.staffAccounts.map((u) => u.role).toSet(),
+      {UserRole.waiter, UserRole.kitchen, UserRole.billing, UserRole.admin},
+    );
+
+    final ok = await store.loginWithPin('778899');
+    expect(ok, isTrue);
+    expect(store.isSuperAdmin, isTrue);
+    expect(store.currentUser?.role, UserRole.superAdmin);
+  });
+
+  test('Admin-only CRUD covers tables, dishes, pictures, categories, expenses, staff, and orders',
+      () async {
+    final store = POSStore();
+    await store.loginWithPin('1111');
+
+    // Dish CRUD + picture file path
+    final dish = await store.addDish(
+      name: 'Malabar Prawn Roast',
+      price: 480,
+      category: 'Seafood Specials',
+      isVeg: false,
+      stockLeft: 20,
+      maxStock: 40,
+      imageUrl: '/dish_images/malabar_prawn.jpg',
+    );
+    expect(dish, isNotNull);
+    expect(dish!.imageUrl, '/dish_images/malabar_prawn.jpg');
+
+    // Place an open table order on Table 2
+    store.setTable('Table 2');
+    store.addToCart(dish);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+
+    // Rename Table 2 -> VIP Table 201 updates table list, activeTable, order & KOT
+    expect(await store.renameTable('Table 2', 'VIP Table 201'), isTrue);
+    expect(store.restaurantTables, contains('VIP Table 201'));
+    expect(store.activeTable, 'VIP Table 201');
+    expect(store.orders.first.tableNumber, 'VIP Table 201');
+    expect(store.kots.first.tableNumber, 'VIP Table 201');
+
+    // Rename & delete category
+    expect(await store.renameCategory('Seafood Specials', 'Coastal Catch'),
+        isTrue);
+    expect(store.allProducts.first.category, 'Coastal Catch');
+    expect(await store.deleteCategory('Coastal Catch'), isTrue);
+    expect(store.allProducts.first.category, isNot('Coastal Catch'));
+
+    // Edit dish name, price & picture
+    expect(
+      await store.updateDish(
+        productId: dish.id,
+        name: 'Royal Prawn Roast',
+        price: 550,
+        category: 'Kerala Specials',
+        isVeg: false,
+        stockLeft: 18,
+        maxStock: 40,
+        imageUrl: 'https://example.com/prawn.jpg',
+      ),
+      isTrue,
+    );
+    expect(store.allProducts.first.name, 'Royal Prawn Roast');
+    expect(store.allProducts.first.price, 550);
+    expect(store.allProducts.first.imageUrl, 'https://example.com/prawn.jpg');
+
+    // Expense CRUD
+    final initialExpCount = store.expenses.length;
+    expect(
+      await store.addExpense(
+          title: 'Banana Leaves Bulk', voucherNo: 'V 200', amount: 450),
+      isTrue,
+    );
+    expect(store.expenses.length, initialExpCount + 1);
+    final addedExp = store.expenses.first;
+    expect(
+      await store.updateExpense(
+        expenseId: addedExp.id,
+        title: 'Banana Leaves & Spices',
+        voucherNo: 'V 200',
+        amount: 600,
+      ),
+      isTrue,
+    );
+    expect(store.expenses.first.amount, 600);
+    expect(await store.deleteExpense(addedExp.id), isTrue);
+    expect(store.expenses.length, initialExpCount);
+
+    // Staff CRUD (cannot use stealth PIN or delete last Admin)
+    expect(
+      await store.addStaff(
+        name: 'Second Waiter',
+        email: 'waiter2@deyveehotel.in',
+        role: UserRole.waiter,
+        pin: '6666',
+      ),
+      isTrue,
+    );
+    final secondWaiter =
+        store.staffAccounts.firstWhere((u) => u.verifyPin('6666'));
+    expect(
+      await store.updateStaff(
+        userId: secondWaiter.id,
+        name: 'Senior Waiter',
+        email: 'waiter2@deyveehotel.in',
+        role: UserRole.waiter,
+        pin: '6667',
+      ),
+      isTrue,
+    );
+    expect(await store.deleteStaff(secondWaiter.id), isTrue);
+
+    // Order & KOT delete (deleting an order also removes its linked KOT cleanly)
+    expect(await store.deleteOrder(openOrder!.id), isTrue);
+    expect(store.orders, isEmpty);
+    expect(store.kots, isEmpty);
+  });
+
+  test('Non-admin staff (Waiter, Kitchen, Billing) cannot perform Admin CRUD',
+      () async {
+    final store = POSStore();
+    for (final pin in ['3333', '5555', '4444']) {
+      await store.loginWithPin(pin);
+      expect(store.isAdmin, isFalse);
+      expect(await store.addTable('X1'), isFalse);
+      expect(await store.renameTable('Table 1', 'X1'), isFalse);
+      expect(await store.removeTable('Table 1'), isFalse);
+      expect(await store.addCategory('XCat'), isFalse);
+      expect(await store.renameCategory('Curries', 'XCat'), isFalse);
+      expect(
+        await store.addDish(
+          name: 'Blocked',
+          price: 100,
+          category: 'Curries',
+          isVeg: true,
+          stockLeft: 10,
+          maxStock: 20,
+        ),
+        isNull,
+      );
+      expect(
+        await store.addExpense(title: 'X', voucherNo: 'V', amount: 10),
+        isFalse,
+      );
+      expect(
+        await store.addStaff(
+          name: 'X',
+          email: 'x@x.in',
+          role: UserRole.waiter,
+          pin: '9898',
+        ),
+        isFalse,
+      );
+    }
+  });
+
+  test('Receipt & Detailed Analytics PDFs generate non-empty bytes', () async {
+    final store = POSStore();
+    await store.loginWithPin('1111');
+    final report = store.buildAnalyticsReport('Today');
+    final reportPdf = await PdfExportService.generateAnalyticsReportPdf(report);
+    expect(reportPdf, isNotEmpty);
+
+    final order = BillOrder(
+      id: 'DHR-10001',
+      tableNumber: 'Table 1',
+      items: [
+        {'name': 'Malabar Chicken Dum Biryani', 'quantity': 2, 'price': 260.0},
+      ],
+      subtotal: 520.0,
+      cgst: 13.0,
+      sgst: 13.0,
+      serviceCharge: 0.0,
+      total: 546.0,
+      paymentMethod: 'UPI',
+      cashierName: 'Billing Counter',
+      createdAt: DateTime(2026, 12, 3, 14, 0),
+    );
+    final receiptPdf = await PdfExportService.generateReceiptPdf(
+      order,
+      settings: store.settings,
+      upiUri: store.buildUpiPaymentUri(order.total),
+    );
+    expect(receiptPdf, isNotEmpty);
+
+    final qrPosterPdf = await PdfExportService.generateTableQrPosterPdf(
+      tableNumber: 'Table 1',
+      qrData: 'https://deyveehotel.menu/?table=Table%201',
+      settings: store.settings,
+    );
+    expect(qrPosterPdf, isNotEmpty);
+
+    final kotPdf = await PdfExportService.generateKotPdf(
+      KOTTicket(
+        id: 'KOT-99',
+        orderId: 'ORD-99',
+        tableNumber: 'Table 1',
+        waiterName: 'Waiter',
+        orderSource: 'QR Self-Order',
+        items: [
+          KOTItem(
+            name: 'Appam & Stew (Full)',
+            quantity: 2,
+            cookingNote: 'Less Spicy',
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 3, 14, 15),
+      ),
+    );
+    expect(kotPdf, isNotEmpty);
+  });
+
+  test('Petpooja features: variants, addons, coupons, CRM loyalty, recipes, PO & transfer/merge',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    // Add raw ingredient + dish with variants, addons & recipe
+    expect(
+      await store.addRawIngredient(
+        name: 'Fresh Seer Fish',
+        stockLeft: 10.0,
+        reorderLevel: 2.0,
+        unit: 'kg',
+        costPerUnit: 600,
+      ),
+      isTrue,
+    );
+    final fishIng = store.rawIngredients
+        .firstWhere((r) => r.name == 'Fresh Seer Fish');
+
+    final dish = await store.addDish(
+      name: 'Seer Fish Tawa Fry',
+      price: 420,
+      category: 'Kerala Specials',
+      isVeg: false,
+      stockLeft: 25,
+      maxStock: 50,
+      variants: const [
+        ProductVariant(name: 'Regular', price: 420),
+        ProductVariant(name: 'Jumbo', price: 620),
+      ],
+      addons: const [
+        ProductAddon(name: 'Extra Curry Leaves Tadka', price: 30),
+      ],
+      recipe: [
+        RecipeIngredientUsage(ingredientId: fishIng.id, quantityPerServing: 0.4),
+      ],
+    );
+    expect(dish, isNotNull);
+
+    // Purchase order stocks up raw ingredient
+    final po = await store.createPurchaseOrder(
+      vendorId: store.vendors.first.id,
+      invoiceNo: 'INV-900',
+      ingredientId: fishIng.id,
+      quantity: 5.0,
+      unitCost: 580,
+    );
+    expect(po, isNotNull);
+    final updatedFish =
+        store.rawIngredients.firstWhere((r) => r.id == fishIng.id);
+    expect(updatedFish.stockLeft, 15.0);
+
+    // Add customized item with variant + addon + note and apply coupon + guest CRM
+    store.setTable('Table 4');
+    store.addToCart(
+      dish!,
+      variant: dish.variants.last, // 620
+      addons: dish.addons, // +30 => 650 unit price
+      note: 'Less Spicy',
+    );
+    expect(store.cartSubtotal, 650.0);
+    expect(store.applyCouponCode('DEYVEE10'), isTrue); // 10% off => 65
+    expect(store.cartDiscountAmount, 65.0);
+    store.setCustomerForOrder(name: 'Arun Kumar', phone: '9847099999');
+
+    final settled = await store.processCheckout(paymentMethod: 'UPI');
+    expect(settled, isNotNull);
+    expect(settled!.discountAmount, 65.0);
+    expect(settled.loyaltyPointsEarned, greaterThan(0));
+    final arun = store.findCustomerByPhone('9847099999');
+    expect(arun, isNotNull);
+    expect(arun!.visits, 1);
+
+    // Raw ingredient deducted by 0.4 kg
+    final afterFish =
+        store.rawIngredients.firstWhere((r) => r.id == fishIng.id);
+    expect(afterFish.stockLeft, closeTo(14.6, 0.001));
+
+    // QR Self-order on Table 6, then Transfer Table 6 -> Table 7, and Merge with Table 8
+    final qrOrder = await store.submitCustomerQROrder(
+      tableNumber: 'Table 6',
+      items: [CartItem(product: dish, quantity: 1)],
+      guestName: 'Meera',
+      guestPhone: '9847012345',
+    );
+    expect(qrOrder, isNotNull);
+    expect(await store.transferTableOrder('Table 6', 'Table 7'), isTrue);
+    expect(store.openOrderForTable('Table 6'), isNull);
+    expect(store.openOrderForTable('Table 7'), isNotNull);
+
+    store.setTable('Table 8');
+    store.addToCart(dish);
+    await store.sendTableOrderToKitchen();
+    expect(await store.mergeTableOrders('Table 8', 'Table 7'), isTrue);
+    expect(store.openOrderForTable('Table 8'), isNull);
+    expect(store.openOrderForTable('Table 7')!.items.first['quantity'], 2);
+
+    // Reservation queue
+    final res = await store.addReservation(
+      guestName: 'Suresh',
+      phone: '9847000001',
+      partySize: 4,
+      tableNumber: 'AC Table 1',
+      timeSlot: '8:30 PM',
+    );
+    expect(res, isNotNull);
+    expect(await store.updateReservationStatus(res!.id, 'Seated'), isTrue);
+    expect(store.activeTable, 'AC Table 1');
+  });
+
+  test('Shared snapshot sync transfers Waiter orders & KOTs to Kitchen store without overriding role',
+      () async {
+    final waiterStore = POSStore();
+    waiterStore.seedDefaultsForTesting();
+    await waiterStore.loginWithPin('3333');
+
+    waiterStore.setTable('Table 1');
+    waiterStore.addToCart(waiterStore.allProducts.first);
+    final sentOrder = await waiterStore.sendTableOrderToKitchen();
+    expect(sentOrder, isNotNull);
+    expect(waiterStore.kots.length, 1);
+
+    // Kitchen opens on a separate browser instance and pulls snapshot
+    final kitchenStore = POSStore();
+    await kitchenStore.loginWithPin('5555');
+    expect(kitchenStore.kots, isEmpty);
+
+    await kitchenStore.applySharedSnapshot(
+      waiterStore.exportSharedSnapshot(),
+      revision: 1,
+    );
+    expect(kitchenStore.currentUser?.role, UserRole.kitchen);
+    expect(kitchenStore.kots.length, 1);
+    expect(kitchenStore.openOrders.length, 1);
+
+    // Kitchen advances KOT -> Preparing -> Waiter syncs back
+    await kitchenStore.advanceKOTStatus(kitchenStore.kots.first.id);
+    expect(kitchenStore.kots.first.status, KOTStatus.preparing);
+
+    await waiterStore.applySharedSnapshot(
+      kitchenStore.exportSharedSnapshot(),
+      revision: 2,
+    );
+    expect(waiterStore.currentUser?.role, UserRole.waiter);
+    expect(waiterStore.kots.first.status, KOTStatus.preparing);
+  });
+
+  test('addItemsToTableOrder appends late/forgotten dishes to an open table without clearing unrelated cart',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('4444'); // Billing Counter
+
+    final firstDish = store.allProducts[0];
+    final forgottenDish = store.allProducts[1];
+
+    // Table 3 already has an open running order
+    store.setTable('Table 3');
+    store.addToCart(firstDish);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+    final initialTotal = openOrder!.total;
+
+    // Staff is currently working on Table 5 cart in POS
+    store.setTable('Table 5');
+    store.addToCart(firstDish);
+
+    // Quick-add forgotten dish to Table 3 from Billing / Open Tables dialog
+    final updatedOrder = await store.addItemsToTableOrder(
+      tableNumber: 'Table 3',
+      items: [CartItem(product: forgottenDish, quantity: 2)],
+    );
+    expect(updatedOrder, isNotNull);
+    expect(updatedOrder!.id, openOrder.id);
+    expect(updatedOrder.total, greaterThan(initialTotal));
+    expect(updatedOrder.items.length, 2);
+    expect(store.kots.where((k) => k.orderId == openOrder.id).length, 2);
+
+    // Active Table 5 cart remained untouched
+    expect(store.activeTable, 'Table 5');
+    expect(store.cart.length, 1);
+  });
+
+  test('Waiter table selection supports Existing Customer append and separate New Customer slot',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('3333'); // Waiter
+
+    final dishA = store.allProducts[0];
+    final dishB = store.allProducts[1];
+
+    // New Customer on empty Table 2 -> uses Table 2 directly
+    final firstSlot = store.startNewCustomerOnTable('Table 2', guestName: 'Sita');
+    expect(firstSlot, 'Table 2');
+    store.addToCart(dishA);
+    final firstOrder = await store.sendTableOrderToKitchen();
+    expect(firstOrder, isNotNull);
+    expect(firstOrder!.tableNumber, 'Table 2');
+
+    // Existing Customer on Table 2 -> appends onto same open bill
+    store.selectExistingCustomerOnTable('Table 2');
+    store.addToCart(dishB);
+    final updatedFirst = await store.sendTableOrderToKitchen();
+    expect(updatedFirst!.id, firstOrder.id);
+    expect(updatedFirst.items.length, 2);
+
+    // New Customer on already-occupied Table 2 -> creates Table 2 (Guest 2) separately
+    final secondSlot = store.startNewCustomerOnTable('Table 2', guestName: 'Vikram');
+    expect(secondSlot, 'Table 2 (Guest 2)');
+    store.addToCart(dishA);
+    final secondOrder = await store.sendTableOrderToKitchen();
+    expect(secondOrder, isNotNull);
+    expect(secondOrder!.id, isNot(firstOrder.id));
+    expect(secondOrder.tableNumber, 'Table 2 (Guest 2)');
+    expect(store.openOrders.length, 2);
+  });
+
+  test('Detailed table-wise analytics breaks down payments, taxes, discounts, dishes, staff & guest slots',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111'); // Admin
+
+    final vegDish = store.allProducts.firstWhere((p) => p.isVeg);
+    final nonVegDish = store.allProducts.firstWhere((p) => !p.isVeg);
+
+    // 1) Settled UPI bill on Table 1 with DEYVEE10 coupon
+    store.setTable('Table 1');
+    store.addToCart(nonVegDish);
+    expect(store.applyCouponCode('DEYVEE10'), isTrue);
+    final bill1 = await store.processCheckout(paymentMethod: 'UPI');
+    expect(bill1, isNotNull);
+
+    // 2) Settled Cash bill on Table 1
+    store.setTable('Table 1');
+    store.addToCart(vegDish);
+    final bill2 = await store.processCheckout(paymentMethod: 'Cash');
+    expect(bill2, isNotNull);
+
+    // 3) Currently running open order on Table 1
+    store.setTable('Table 1');
+    store.addToCart(vegDish);
+    final open1 = await store.sendTableOrderToKitchen();
+    expect(open1, isNotNull);
+
+    // 4) Concurrent split guest slot on Table 1 (Guest 2)
+    final guest2Table = store.startNewCustomerOnTable('Table 1', guestName: 'Meera');
+    expect(guest2Table, 'Table 1 (Guest 2)');
+    store.addToCart(nonVegDish);
+    final openGuest2 = await store.sendTableOrderToKitchen();
+    expect(openGuest2, isNotNull);
+
+    final report = store.buildAnalyticsReport('Today');
+    final t1 = report.tablePerformance.firstWhere((t) => t.tableNumber == 'Table 1');
+    final t1Guest2 =
+        report.tablePerformance.firstWhere((t) => t.tableNumber == 'Table 1 (Guest 2)');
+
+    expect(t1.orderCount, 2);
+    expect(t1.openOrdersCount, 1);
+    expect(t1.hasOpenOrder, isTrue);
+    expect(t1.totalRevenue, closeTo(bill1!.total + bill2!.total, 0.01));
+    expect(t1.openAmount, closeTo(open1!.total, 0.01));
+    expect(t1.upiTotal, closeTo(bill1.total, 0.01));
+    expect(t1.cashTotal, closeTo(bill2.total, 0.01));
+    expect(t1.discountsTotal, greaterThan(0));
+    expect(t1.totalTax, greaterThan(0));
+    expect(t1.vegRevenue, greaterThan(0));
+    expect(t1.nonVegRevenue, greaterThan(0));
+    expect(t1.totalItemsSold, 3);
+    expect(t1.dishes.length, greaterThanOrEqualTo(2));
+    expect(t1.staffBreakdown, isNotEmpty);
+    expect(t1.orders.length, 3);
+
+    expect(t1Guest2.hasOpenOrder, isTrue);
+    expect(t1Guest2.openAmount, closeTo(openGuest2!.total, 0.01));
+    expect(t1Guest2.dishes.single.name, nonVegDish.name);
+
+    final pdfBytes = await PdfExportService.generateAnalyticsReportPdf(report);
+    expect(pdfBytes, isNotEmpty);
+  });
+
+  testWidgets('Top header and Menu & Dishes filter card scroll out of view instead of sticking',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111'); // Admin -> starts on Take Order (Menu)
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<POSStore>.value(
+        value: store,
+        child: const MaterialApp(
+          home: MainLayout(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final headerStartTop =
+        tester.getTopLeft(find.text('Deyvee Hotel Restaurant')).dy;
+    final filterStartTop = tester.getTopLeft(find.text('Menu & Dishes')).dy;
+    expect(headerStartTop, greaterThanOrEqualTo(0));
+    expect(filterStartTop, greaterThan(headerStartTop));
+
+    final menuScroll = find.descendant(
+      of: find.byType(ProductGrid),
+      matching: find.byType(CustomScrollView),
+    );
+    expect(menuScroll, findsOneWidget);
+
+    // Scroll downward on ProductGrid -> MainLayout header AND Menu & Dishes scroll off
+    await tester.drag(menuScroll, const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    final headerFinder = find.text('Deyvee Hotel Restaurant');
+    expect(
+      headerFinder.evaluate().isEmpty ||
+          tester.getTopLeft(headerFinder).dy < 0,
+      isTrue,
+    );
+    final filterFinder = find.text('Menu & Dishes');
+    expect(
+      filterFinder.evaluate().isEmpty ||
+          tester.getTopLeft(filterFinder).dy < 0,
+      isTrue,
+    );
+    // Dish grid content scrolled upward into clear view
+    expect(find.text(store.products[4].name), findsOneWidget);
+  });
+
+  test('Base64 dish images are blocked and Internet-fluctuation failover continues operating cleanly',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    // Attempt to save base64 data URI -> sanitized away to null (never written to DB)
+    final addedB64 = await store.addDish(
+      name: 'No Base64 Test Dish',
+      price: 180,
+      category: 'Kerala Specials',
+      isVeg: true,
+      stockLeft: 10,
+      maxStock: 20,
+      imageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    );
+    expect(addedB64, isNotNull);
+    expect(addedB64!.imageUrl, isNull);
+
+    // Bundled asset path or PC LAN disk file path is preserved cleanly
+    final addedAsset = await store.addDish(
+      name: 'Bundled Photo Dish',
+      price: 220,
+      category: 'Kerala Specials',
+      isVeg: true,
+      stockLeft: 10,
+      maxStock: 20,
+      imageUrl: 'assets/images/25.jpg',
+    );
+    expect(addedAsset, isNotNull);
+    expect(addedAsset!.imageUrl, 'assets/images/25.jpg');
+
+    // Simulate internet fluctuation -> Wi-Fi/local failover keeps orders & settlement running
+    store.localSync.setCustomLanHubUrl('http://192.168.1.50:8081');
+    store.setSimulatedInternetDownForTesting(true);
+    expect(store.transportMode, SyncTransportMode.wifiLanFailover);
+
+    store.setTable('Table 9');
+    store.addToCart(addedAsset);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+    expect(store.kots.isNotEmpty, isTrue);
+
+    final settled = await store.settleOpenOrder(
+      openOrder!.id,
+      paymentMethod: 'Cash',
+    );
+    expect(settled, isNotNull);
+    expect(settled!.status, 'paid');
+
+    // Snapshot never leaks data:image base64 strings
+    final snap = store.exportSharedSnapshot();
+    final snapProds = (snap['products'] as List).cast<Map<String, dynamic>>();
+    expect(
+      snapProds.any((p) => (p['imageUrl']?.toString() ?? '').startsWith('data:image')),
+      isFalse,
+    );
+  });
+
+  test('DEF-01/02/06/07/09/15/16 security, settlement tax math, stock restore & validation',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    // Coupon bounds (DEF-09)
+    expect(
+      await store.addCoupon(
+        code: 'BADPCT',
+        type: 'percent',
+        value: 150,
+        minOrderAmount: 100,
+      ),
+      isFalse,
+    );
+    expect(
+      await store.addCoupon(
+        code: 'BADMIN',
+        type: 'flat',
+        value: 50,
+        minOrderAmount: -100,
+      ),
+      isFalse,
+    );
+    expect(
+      await store.addCoupon(
+        code: 'VALID15',
+        type: 'percent',
+        value: 15,
+        minOrderAmount: 100,
+      ),
+      isTrue,
+    );
+
+    // Phone & reservation validations (DEF-15 / DEF-16)
+    expect(POSStore.isValidOptionalPhone('invalid-phone-xyz'), isFalse);
+    expect(POSStore.isValidOptionalPhone('abc'), isFalse);
+    expect(POSStore.isValidOptionalPhone('9876543210'), isTrue);
+    expect(POSStore.isValidOptionalPhone(''), isTrue);
+
+    expect(
+      await store.addReservation(
+        guestName: 'Bad Party',
+        phone: '9876543210',
+        partySize: -5,
+        tableNumber: 'Table 1',
+        timeSlot: '8:00 PM',
+      ),
+      isNull,
+    );
+    final res = await store.addReservation(
+      guestName: 'Arun Nair',
+      phone: '9876543210',
+      partySize: 4,
+      tableNumber: 'Table 1',
+      timeSlot: '8:00 PM',
+    );
+    expect(res, isNotNull);
+    expect(
+      await store.addReservation(
+        guestName: 'Duplicate Slot',
+        phone: '9876543211',
+        partySize: 2,
+        tableNumber: 'Table 1',
+        timeSlot: '8:00 PM',
+      ),
+      isNull,
+    );
+
+    // Discounted settlement tax math (DEF-02)
+    final item = store.allProducts.firstWhere((p) => p.price > 0);
+    final startStock = item.stockLeft;
+    store.setTable('Table 5');
+    store.addToCart(item);
+    store.setDiscount(type: 'percent', value: 10);
+    final paidOrder = await store.processCheckout(paymentMethod: 'UPI');
+    expect(paidOrder, isNotNull);
+    expect(paidOrder!.discountAmount, closeTo(item.price * 0.10, 0.01));
+
+    final sheet = store.dailySettlement;
+    expect(sheet.discountsTotal, closeTo(paidOrder.discountAmount, 0.01));
+    expect(sheet.netFoodSales,
+        closeTo(paidOrder.subtotal - paidOrder.discountAmount, 0.01));
+    expect(sheet.taxAndServiceCollected,
+        closeTo(paidOrder.cgst + paidOrder.sgst + paidOrder.serviceCharge, 0.01));
+
+    // Delete paid order restores portion stock (DEF-06)
+    expect(await store.deleteOrder(paidOrder.id), isTrue);
+    final afterRestore =
+        store.allProducts.firstWhere((p) => p.id == item.id).stockLeft;
+    expect(afterRestore, startStock);
+
+    // Open running order appears in live KPI regardless of range filter (DEF-07)
+    store.setTable('Table 3');
+    store.addToCart(item);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+    final report = store.buildAnalyticsReport('Today');
+    expect(report.openOrdersCount, 1);
+    expect(report.openOrdersTotal, closeTo(openOrder!.total, 0.01));
+  });
+
+  testWidgets('DEF-01 Login hides PINs and DEF-18 hides Jain Prep on Non-Veg dish',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: LoginScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1111'), findsNothing);
+    expect(find.text('4444'), findsNothing);
+    expect(find.text('5555'), findsNothing);
+    expect(find.text('3333'), findsNothing);
+
+    // Tapping Admin role card must NOT log in immediately
+    final adminCard = find.text('Admin / Owner').first;
+    await tester.ensureVisible(adminCard);
+    await tester.tap(adminCard);
+    await tester.pumpAndSettle();
+    expect(store.currentUser, isNull);
+
+    // Non-veg modifier dialog hides Jain Prep
+    final nonVeg = store.allProducts.firstWhere((p) => !p.isVeg);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(
+          home: Scaffold(body: DishModifierDialog(product: nonVeg)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Jain Prep'), findsNothing);
+    expect(find.text('Less Spicy'), findsOneWidget);
+    expect(find.text('Extra Spicy'), findsOneWidget);
+  });
+
+  testWidgets('Mobile (390x844) and Compact Desktop (1366x768) key screens render without overflow',
+      (tester) async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    // Compact desktop (1366x768) for Take Order Cart + Settlement Ledger
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    store.addToCart(store.allProducts.first);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: SettlementScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Mobile (390x844) for Stock & Vendors, Admin & Sync, Reports & BI, and Tables & CRM
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: InventoryScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: ReportsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: CRMOpsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Narrow mobile (360x800) for Settlement & Reports & Billing
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: SettlementScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: BillingScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('P0-P3 guards: no double stock restore, role-pin matching & input bounds',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    // Role card mismatch must fail even with valid Admin PIN
+    expect(
+      await store.loginWithPin('1111', expectedRole: UserRole.waiter),
+      isFalse,
+    );
+    expect(store.currentUser, isNull);
+    expect(
+      await store.loginWithPin('1111', expectedRole: UserRole.admin),
+      isTrue,
+    );
+
+    // Malformed / empty email errors cleanly
+    final emptyErr = await store.loginWithEmail('', '');
+    expect(emptyErr, contains('enter both'));
+    final badEmailErr = await store.loginWithEmail('not-an-email', 'secret');
+    expect(badEmailErr, isNot(contains('firebase_auth')));
+
+    // Double stock restoration guard: delete KOT then delete Order
+    final item = store.allProducts.first;
+    final startStock = item.stockLeft;
+    store.setTable('Table 4');
+    store.addToCart(item);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+    expect(store.allProducts.firstWhere((p) => p.id == item.id).stockLeft,
+        startStock - 1);
+
+    final linkedKot =
+        store.kots.firstWhere((k) => k.orderId == openOrder!.id);
+    expect(await store.deleteKOT(linkedKot.id), isTrue);
+    expect(store.allProducts.firstWhere((p) => p.id == item.id).stockLeft,
+        startStock);
+
+    expect(await store.deleteOrder(openOrder!.id), isTrue);
+    // Must stay at exact startStock (NOT startStock + 1)
+    expect(store.allProducts.firstWhere((p) => p.id == item.id).stockLeft,
+        startStock);
+
+    // P1/P2 validation bounds
+    expect(
+      await store.addDish(
+        name: 'Free Dish',
+        price: 0,
+        category: 'Kerala Specials',
+        isVeg: true,
+        stockLeft: 10,
+        maxStock: 20,
+      ),
+      isNull,
+    );
+    expect(
+      await store.addRawIngredient(
+        name: 'Bad Ing',
+        stockLeft: -5,
+        reorderLevel: 5,
+        unit: 'kg',
+      ),
+      isFalse,
+    );
+    expect(
+      await store.addVendor(name: 'Bad Vendor', phone: 'abc'),
+      isFalse,
+    );
+    expect(
+      await store.updateRestaurantSettings(
+        store.settings.copyWith(restaurantName: '   '),
+      ),
+      isFalse,
+    );
+    expect(
+      await store.addCoupon(code: '0', type: 'flat', value: 10),
+      isFalse,
+    );
+    expect(store.settings.gstin.isNotEmpty, isTrue);
+  });
+
+  testWidgets('Paid UPI receipt hides Scan to Pay via UPI prompt',
+      (tester) async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+    store.addToCart(store.allProducts.first);
+    final paidOrder = await store.processCheckout(paymentMethod: 'UPI');
+    expect(paidOrder, isNotNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(
+          home: Scaffold(body: ReceiptPreviewDialog(order: paidOrder!)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Scan to Pay via UPI'), findsNothing);
+    expect(find.textContaining('PAID'), findsOneWidget);
+  });
+
+  test('Board menu catalog, PO voiding, and exact 100.0% category share rounding',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+
+    // All hotel board items are present with non-base64 asset photos
+    for (final name in [
+      'Meals (Oonu)',
+      'Meals with Payasam',
+      'Fish Curry (Meen Curry)',
+      'Aaran Fish Curry',
+      'Aaran Fish Fry (4 Pcs)',
+      'Neymeen (Kingfish) Curry',
+      'Chicken Fry',
+      'Chicken Roast',
+      'Parava Fish (Paarameen)',
+      'Ayala (Mackerel)',
+      'Kanavathoran (Squid Stir-Fry)',
+      'Netholi (Anchovy Fry)',
+      'Tea (Chaya)',
+      'Coffee (Kaapi)',
+      'Kattan Chaya (Black Tea)',
+      'Kattan Kaapi (Black Coffee)',
+      'Vada',
+      'Dosa',
+      'Appam',
+      'Idli',
+      'Idiyappam (String Hoppers)',
+      'Porotta',
+      'Chapathi',
+      'Puttu, Kadala & Pazham',
+      'Kadala Curry (Chickpea)',
+      'Potato Curry',
+      'Egg Curry',
+      'Egg Roast',
+      'Chicken Curry',
+      'Chicken Thoran (Dry Stir-Fry)',
+      'Chicken Biryani',
+      'Beef Fry',
+      'Beef Curry',
+      'Kanji (Rice Porridge)',
+      'Kanji, Payar Chammanthi & Pappadam',
+      'Fish Fry (Meen Fry)',
+    ]) {
+      final found = store.allProducts.where((p) => p.name == name);
+      expect(found.isNotEmpty, isTrue, reason: 'Missing board menu item: $name');
+      expect((found.first.imageUrl ?? '').startsWith('data:image'), isFalse);
+    }
+
+    // Create PO then delete/void PO reverses raw ingredient stock cleanly
+    final ing = store.rawIngredients.first;
+    final startIngStock = ing.stockLeft;
+    final po = await store.createPurchaseOrder(
+      vendorId: store.vendors.first.id,
+      invoiceNo: 'INV-VOID-1',
+      ingredientId: ing.id,
+      quantity: 12,
+      unitCost: 100,
+    );
+    expect(po, isNotNull);
+    expect(store.rawIngredients.firstWhere((r) => r.id == ing.id).stockLeft,
+        closeTo(startIngStock + 12, 0.01));
+    expect(await store.deletePurchaseOrder(po!.id), isTrue);
+    expect(store.purchaseOrders.any((p) => p.id == po.id), isFalse);
+    expect(store.rawIngredients.firstWhere((r) => r.id == ing.id).stockLeft,
+        closeTo(startIngStock, 0.01));
+
+    // Category share rounding sums to exact 100.0%
+    for (int i = 0; i < 4; i++) {
+      final prod = store.allProducts
+          .firstWhere((p) => p.category == store.restaurantCategories[1 + i]);
+      store.setTable('Table ${i + 1}');
+      store.addToCart(prod);
+      await store.processCheckout(paymentMethod: 'Cash');
+    }
+    final report = store.buildAnalyticsReport('All Time');
+    final sumPct =
+        report.categoryBreakdown.fold<double>(0.0, (s, c) => s + c.sharePercent);
+    expect(sumPct, closeTo(100.0, 0.001));
+  });
+
+  testWidgets('1366x768 POSScreen keeps Send to Kitchen & Pay buttons visible with 3+ cart items + UPI QR',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+    await store.loginWithPin('1111');
+    for (int i = 0; i < 3; i++) {
+      store.addToCart(store.allProducts[i]);
+    }
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final kotBtn = find.text('Send to Kitchen (KOT)');
+    final payBtn = find.text('Pay & Print Bill');
+    expect(kotBtn, findsOneWidget);
+    expect(payBtn, findsOneWidget);
+    expect(tester.getBottomRight(payBtn).dy, lessThanOrEqualTo(768.0));
+
+    // Applying discount without guest name must NOT display a leading middot
+    store.setDiscount(type: 'percent', value: 10);
+    await tester.pumpAndSettle();
+    expect(find.text('10% Off'), findsOneWidget);
+    expect(find.textContaining('· 10% Off'), findsNothing);
+
+    // Clear resets both search query and TextField controller value
+    final searchFieldFinder = find.byType(TextField).first;
+    await tester.enterText(searchFieldFinder, 'Chicken');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    final updatedField = tester.widget<TextField>(find.byType(TextField).first);
+    expect(updatedField.controller?.text, isEmpty);
+
+    // Mobile 360x800 Reports switched into Settlement Ledger has zero overflow
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: ReportsScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settlement Ledger'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sales Reports'), findsOneWidget);
+    expect(find.text('Settlement Ledger'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Every menu dish has an existing dedicated asset and heals legacy mismatched URLs',
+      () async {
+    for (final assetPath in POSStore.bundledDishAssetPaths) {
+      expect(
+        File(assetPath).existsSync(),
+        isTrue,
+        reason: 'Missing bundled dish photo: $assetPath',
+      );
+    }
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    Product byId(String id) =>
+        store.allProducts.firstWhere((p) => p.id == id);
+
+    expect(byId('board_dosa').imageUrl, 'assets/images/board_dosa.jpg');
+    expect(byId('board_coffee').imageUrl, 'assets/images/board_coffee.jpg');
+    expect(byId('board_tea').imageUrl, 'assets/images/board_tea.jpg');
+    expect(byId('board_kattan_chaya').imageUrl,
+        'assets/images/board_kattan_chaya.jpg');
+    expect(byId('board_kattan_kaapi').imageUrl,
+        'assets/images/board_kattan_kaapi.jpg');
+    expect(
+        byId('board_egg_curry').imageUrl, 'assets/images/board_egg_curry.jpg');
+    expect(
+        byId('board_egg_roast').imageUrl, 'assets/images/board_egg_roast.jpg');
+    expect(byId('board_chicken_thoran').imageUrl,
+        'assets/images/board_chicken_thoran.jpg');
+    expect(byId('board_chapathi').imageUrl, 'assets/images/board_chapathi.jpg');
+    expect(byId('board_meals').imageUrl, 'assets/images/board_meals.jpg');
+
+    for (final p in store.allProducts) {
+      final path = p.imageUrl ?? 'assets/images/${p.id}.jpg';
+      expect(
+        File(path).existsSync(),
+        isTrue,
+        reason: 'Missing image file $path for dish ${p.id} (${p.name})',
+      );
+    }
+
+    // Legacy snapshot with mismatched placeholder URLs heals automatically,
+    // while custom uploaded paths are preserved.
+    await store.applySharedSnapshot({
+      'products': [
+        byId('board_dosa').copyWith(imageUrl: 'assets/images/41.jpg').toMap(),
+        byId('board_coffee')
+            .copyWith(imageUrl: 'assets/images/48.jpg')
+            .toMap(),
+        byId('board_egg_curry')
+            .copyWith(imageUrl: 'assets/images/33.jpg')
+            .toMap(),
+        byId('board_chicken_thoran')
+            .copyWith(imageUrl: 'assets/images/33.jpg')
+            .toMap(),
+        byId('board_meals')
+            .copyWith(imageUrl: '/dish_images/custom_meals.jpg')
+            .toMap(),
+      ],
+    }, revision: 99);
+
+    expect(byId('board_dosa').imageUrl, 'assets/images/board_dosa.jpg');
+    expect(byId('board_coffee').imageUrl, 'assets/images/board_coffee.jpg');
+    expect(
+        byId('board_egg_curry').imageUrl, 'assets/images/board_egg_curry.jpg');
+    expect(byId('board_chicken_thoran').imageUrl,
+        'assets/images/board_chicken_thoran.jpg');
+    expect(byId('board_meals').imageUrl, '/dish_images/custom_meals.jpg');
+  });
+
+  test('Strict security: hashed PINs, zero unauthenticated access, role gates, email auth & lockout',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    final dish = store.allProducts.first;
+
+    // 1. Unauthenticated caller cannot mutate cart, orders, KOTs, inventory, or CRM
+    expect(store.currentUser, isNull);
+    store.addToCart(dish);
+    expect(store.cart, isEmpty);
+    expect(
+      await store.addItemsToTableOrder(
+        tableNumber: 'Table 1',
+        items: [CartItem(product: dish)],
+      ),
+      isNull,
+    );
+    expect(
+      await store.submitCustomerQROrder(
+        tableNumber: 'Table 1',
+        items: [CartItem(product: dish)],
+      ),
+      isNull,
+    );
+    expect(await store.processCheckout(paymentMethod: 'Cash'), isNull);
+    expect(await store.restockProduct(dish.id, 10), isFalse);
+    expect(
+      await store.addReservation(
+        guestName: 'Blocked',
+        phone: '9876543210',
+        partySize: 2,
+        tableNumber: 'Table 1',
+        timeSlot: '7 PM',
+      ),
+      isNull,
+    );
+
+    // 2. Snapshot & serialization NEVER expose plaintext PINs
+    final snap = store.exportSharedSnapshot();
+    final staffJson = snap['staff'] as List;
+    for (final entry in staffJson) {
+      final map = entry as Map<String, dynamic>;
+      expect(map.containsKey('pin'), isFalse);
+      expect((map['pinHash'] as String).isNotEmpty, isTrue);
+      expect((map['pinSalt'] as String).isNotEmpty, isTrue);
+    }
+
+    // 3. Email login requires matching valid credential (no email-only bypass)
+    final wrongPassErr =
+        await store.loginWithEmail('admin@deyveehotel.in', 'wrongpass');
+    expect(wrongPassErr, isNotNull);
+    expect(store.currentUser, isNull);
+
+    // 4. Waiter can take order / book reservation, CANNOT settle bills or advance KOT
+    expect(await store.loginWithPin('3333'), isTrue);
+    store.addToCart(dish);
+    expect(store.cart.length, 1);
+    final openOrder = await store.sendTableOrderToKitchen();
+    expect(openOrder, isNotNull);
+    expect(
+      await store.settleOpenOrder(openOrder!.id, paymentMethod: 'Cash'),
+      isNull,
+    );
+    expect(await store.advanceKOTStatus(store.kots.first.id), isFalse);
+
+    // 5. Billing Counter can settle open order, CANNOT advance KOT
+    await store.logout();
+    expect(await store.loginWithPin('4444'), isTrue);
+    expect(await store.advanceKOTStatus(store.kots.first.id), isFalse);
+    final paid = await store.settleOpenOrder(openOrder.id, paymentMethod: 'UPI');
+    expect(paid, isNotNull);
+    expect(paid!.isOpen, isFalse);
+
+    // 6. Kitchen can advance KOT, CANNOT take orders or settle bills
+    await store.logout();
+    expect(await store.loginWithPin('5555'), isTrue);
+    store.addToCart(dish);
+    expect(store.cart, isEmpty);
+    expect(await store.advanceKOTStatus(store.kots.first.id), isTrue);
+
+    // 7. 5 consecutive failed logins trigger lockout
+    await store.logout();
+    for (var i = 0; i < 5; i++) {
+      expect(await store.loginWithPin('0000'), isFalse);
+    }
+    expect(store.isLoginLocked, isTrue);
+    expect(store.loginLockRemainingSeconds, greaterThan(0));
+    expect(await store.loginWithPin('1111'), isFalse);
+  });
+}

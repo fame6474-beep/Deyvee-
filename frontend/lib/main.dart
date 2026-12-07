@@ -1,0 +1,701 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+import 'models/models.dart';
+import 'screens/billing_screen.dart';
+import 'screens/crm_vendors_screen.dart';
+import 'screens/inventory_screen.dart';
+import 'screens/kot_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/pos_screen.dart';
+import 'screens/reports_screen.dart';
+import 'screens/settings_screen.dart';
+import 'state/pos_store.dart';
+import 'theme/stitch_theme.dart';
+import 'widgets/petpooja_dialogs.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => POSStore()..initialize()),
+      ],
+      child: const MyApp(),
+    ),
+  );
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Deyvee Hotel Restaurant POS',
+      debugShowCheckedModeBanner: false,
+      theme: buildStitchLightTheme(),
+      home: const RootGate(),
+    );
+  }
+}
+
+class RootGate extends StatelessWidget {
+  const RootGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<POSStore>();
+    if (!store.isInitialized) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (store.currentUser == null) {
+      return const LoginScreen();
+    }
+    return const MainLayout();
+  }
+}
+
+class _TopTabEntry {
+  final Widget page;
+  final IconData icon;
+  final String label;
+
+  const _TopTabEntry({
+    required this.page,
+    required this.icon,
+    required this.label,
+  });
+}
+
+class MainLayout extends StatelessWidget {
+  const MainLayout({super.key});
+
+  void _showNotificationsDialog(BuildContext context, POSStore store) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Notifications & Alerts'),
+            TextButton(
+              onPressed: () {
+                store.markAllNotificationsRead();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Mark All Read'),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          height: 360,
+          child: store.notifications.isEmpty
+              ? const Center(
+                  child: Text('No alerts yet.',
+                      style: TextStyle(color: StitchColors.textMuted)),
+                )
+              : ListView.separated(
+                  itemCount: store.notifications.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(color: StitchColors.outlineVariant),
+                  itemBuilder: (_, i) {
+                    final n = store.notifications[i];
+                    return ListTile(
+                      leading: Icon(
+                        n.type == 'low_stock'
+                            ? Icons.warning_amber_rounded
+                            : n.type == 'ai_reorder'
+                                ? Icons.auto_awesome
+                                : Icons.notifications_active,
+                        color: n.type == 'low_stock'
+                            ? StitchColors.primary
+                            : StitchColors.warning,
+                      ),
+                      title: Text(n.title,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        '${n.body}\n${DateFormat('hh:mm a').format(n.createdAt)}',
+                        style: const TextStyle(
+                            fontSize: 12, color: StitchColors.textMuted),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<_TopTabEntry> _buildTabs(UserRole role, int kotCount) {
+    switch (role) {
+      case UserRole.waiter:
+        return [
+          const _TopTabEntry(
+            page: POSScreen(),
+            icon: Icons.restaurant_menu,
+            label: 'Take Order',
+          ),
+          _TopTabEntry(
+            page: const KOTScreen(),
+            icon: Icons.soup_kitchen,
+            label: 'Kitchen KOT ($kotCount)',
+          ),
+          const _TopTabEntry(
+            page: CRMOpsScreen(),
+            icon: Icons.qr_code_2,
+            label: 'Tables & CRM',
+          ),
+        ];
+
+      case UserRole.kitchen:
+        return [
+          _TopTabEntry(
+            page: const KOTScreen(),
+            icon: Icons.soup_kitchen,
+            label: 'Kitchen KOT ($kotCount)',
+          ),
+          const _TopTabEntry(
+            page: InventoryScreen(),
+            icon: Icons.inventory_2,
+            label: 'Stock & Vendors',
+          ),
+        ];
+
+      case UserRole.billing:
+        return [
+          const _TopTabEntry(
+            page: BillingScreen(),
+            icon: Icons.receipt_long,
+            label: 'Bills & Receipts',
+          ),
+          const _TopTabEntry(
+            page: POSScreen(),
+            icon: Icons.restaurant_menu,
+            label: 'Take Order',
+          ),
+          _TopTabEntry(
+            page: const KOTScreen(),
+            icon: Icons.soup_kitchen,
+            label: 'Kitchen KOT ($kotCount)',
+          ),
+          const _TopTabEntry(
+            page: CRMOpsScreen(),
+            icon: Icons.qr_code_2,
+            label: 'Tables & CRM',
+          ),
+        ];
+
+      case UserRole.admin:
+      case UserRole.superAdmin:
+        return [
+          const _TopTabEntry(
+            page: POSScreen(),
+            icon: Icons.restaurant_menu,
+            label: 'Take Order',
+          ),
+          _TopTabEntry(
+            page: const KOTScreen(),
+            icon: Icons.soup_kitchen,
+            label: 'Kitchen KOT ($kotCount)',
+          ),
+          const _TopTabEntry(
+            page: BillingScreen(),
+            icon: Icons.receipt_long,
+            label: 'Bills & Receipts',
+          ),
+          const _TopTabEntry(
+            page: InventoryScreen(),
+            icon: Icons.inventory_2,
+            label: 'Stock & Vendors',
+          ),
+          const _TopTabEntry(
+            page: CRMOpsScreen(),
+            icon: Icons.qr_code_2,
+            label: 'Tables & CRM',
+          ),
+          const _TopTabEntry(
+            page: ReportsScreen(),
+            icon: Icons.analytics,
+            label: 'Reports',
+          ),
+          const _TopTabEntry(
+            page: SettingsScreen(),
+            icon: Icons.settings,
+            label: 'Admin & Sync',
+          ),
+        ];
+    }
+  }
+
+  void _showOpenTablesDialog(BuildContext context, POSStore store) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.table_restaurant, color: StitchColors.warning),
+            const SizedBox(width: 8),
+            Text(
+              'Running Open Tables (${store.openOrders.length})',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 520,
+          child: store.openOrders.isEmpty
+              ? const Text('No open running tables right now.')
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: store.openOrders.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(height: 16, color: StitchColors.outlineVariant),
+                  itemBuilder: (_, idx) {
+                    final o = store.openOrders[idx];
+                    final itemCount = o.items.fold<int>(
+                        0, (s, i) => s + ((i['quantity'] as num?)?.toInt() ?? 1));
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${o.tableNumber} · ${o.id}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              Text(
+                                '$itemCount item(s) · ₹${o.total.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: StitchColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (store.currentUser?.role.canTakeOrders ?? false)
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: StitchColors.success,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(0, 40),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              QuickAddToTableDialog.show(
+                                  context, o.tableNumber);
+                            },
+                            icon: const Icon(Icons.add, size: 17),
+                            label: const Text('Add Dishes'),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _roleLabel(AppUser user) {
+    if (user.role.isHidden) return 'Management';
+    return user.role.label;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<POSStore>();
+    final user = store.currentUser!;
+    final activeKotCount = store.kots
+        .where((k) =>
+            k.status == KOTStatus.pending || k.status == KOTStatus.preparing)
+        .length;
+    final tabs = _buildTabs(user.role, activeKotCount);
+    final safeIndex = store.navIndex.clamp(0, tabs.length - 1);
+
+    return Scaffold(
+      backgroundColor: StitchColors.background,
+      body: NestedScrollView(
+        headerSliverBuilder: (context, innerBoxIsScrolled) => [
+          SliverToBoxAdapter(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (store.transportMode == SyncTransportMode.wifiLanFailover)
+                  Container(
+                    width: double.infinity,
+                    color: StitchColors.warning,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.wifi, color: Colors.white, size: 16),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'INTERNET FLUCTUATION — Working seamlessly over local Shop Wi-Fi Hub (${store.pendingCloudOutboxCount} queued for cloud).',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (store.transportMode == SyncTransportMode.offlineCached)
+                  Container(
+                    width: double.infinity,
+                    color: StitchColors.error,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.wifi_off,
+                            color: Colors.white, size: 16),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'OFFLINE LOCAL CACHE — Connect to Internet or Shop Wi-Fi Hub (${store.pendingCloudOutboxCount} queued).',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // Top Utility Header (scrolls smoothly out of view on scroll)
+                Container(
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: StitchColors.surfaceWhite,
+                    border: Border(
+                      bottom: BorderSide(
+                          color: StitchColors.outlineVariant, width: 1.5),
+                    ),
+                  ),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1440),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        runSpacing: 10,
+                        children: [
+                          // Brand Identity + Status
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: StitchColors.primary,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Icon(
+                                  Icons.restaurant,
+                                  color: Colors.white,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    store.settings.restaurantName ==
+                                            'DEYVEE HOTEL'
+                                        ? 'Deyvee Hotel Restaurant'
+                                        : store.settings.restaurantName,
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: StitchColors.textDark,
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: store.transportMode ==
+                                                  SyncTransportMode.cloudInternet
+                                              ? StitchColors.success
+                                              : (store.transportMode ==
+                                                      SyncTransportMode
+                                                          .wifiLanFailover
+                                                  ? StitchColors.warning
+                                                  : StitchColors.error),
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        store.syncModeLabel,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: store.transportMode ==
+                                                  SyncTransportMode.cloudInternet
+                                              ? StitchColors.success
+                                              : (store.transportMode ==
+                                                      SyncTransportMode
+                                                          .wifiLanFailover
+                                                  ? StitchColors.warning
+                                                  : StitchColors.error),
+                                        ),
+                                      ),
+                                      const Text(
+                                        ' · ',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: StitchColors.outline,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        _roleLabel(user),
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: StitchColors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+
+                          // Right Utility Controls
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (store.openOrders.isNotEmpty)
+                                Material(
+                                  color: StitchColors.warningBg,
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () =>
+                                        _showOpenTablesDialog(context, store),
+                                    child: Container(
+                                      height: 36,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14),
+                                      decoration: BoxDecoration(
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: StitchColors.warning
+                                              .withValues(alpha: 0.35),
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.table_restaurant,
+                                            size: 16,
+                                            color: StitchColors.warningText,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            '${store.openOrders.length} Open Table${store.openOrders.length == 1 ? '' : 's'}',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: StitchColors.warningText,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  SizedBox(
+                                    height: 38,
+                                    width: 38,
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        padding: EdgeInsets.zero,
+                                        side: const BorderSide(
+                                          color: StitchColors.outlineVariant,
+                                          width: 1,
+                                        ),
+                                      ),
+                                      onPressed: () => _showNotificationsDialog(
+                                          context, store),
+                                      child: const Icon(
+                                        Icons.notifications_outlined,
+                                        color: StitchColors.textMuted,
+                                        size: 19,
+                                      ),
+                                    ),
+                                  ),
+                                  if (store.unreadNotifications > 0)
+                                    Positioned(
+                                      right: 2,
+                                      top: 2,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: StitchColors.error,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          '${store.unreadNotifications}',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              SizedBox(
+                                height: 40,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => store.logout(),
+                                  icon: const Icon(Icons.logout, size: 18),
+                                  label: const Text('Sign Out'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Single Top Navigation Underline Tab Strip (matches Stitch Professional Light UI)
+                Container(
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: StitchColors.surfaceWhite,
+                    border: Border(
+                      bottom: BorderSide(
+                          color: StitchColors.outlineVariant, width: 1),
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1440),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Wrap(
+                          spacing: 18,
+                          runSpacing: 2,
+                          children: List.generate(tabs.length, (i) {
+                            final t = tabs[i];
+                            final active = i == safeIndex;
+                            return InkWell(
+                              onTap: () => store.setNavIndex(i),
+                              child: Container(
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: active
+                                          ? StitchColors.primary
+                                          : Colors.transparent,
+                                      width: 2.5,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      t.icon,
+                                      size: 17,
+                                      color: active
+                                          ? StitchColors.primary
+                                          : StitchColors.textMuted,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      t.label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: active
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: active
+                                            ? StitchColors.primary
+                                            : StitchColors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1440),
+            child: tabs[safeIndex].page,
+          ),
+        ),
+      ),
+    );
+  }
+}
