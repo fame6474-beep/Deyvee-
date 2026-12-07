@@ -19,19 +19,26 @@ import 'package:deviyee_hotel_restaurant/widgets/petpooja_dialogs.dart';
 import 'package:deviyee_hotel_restaurant/widgets/receipt_dialog.dart';
 
 void main() {
-  test('POSStore exposes 4 visible staff roles and hides Super Admin completely',
+  test('POSStore exposes 5 default staff accounts (waiter1/waiter2/kitchen1/billing1/admin) and hides Super Admin',
       () async {
     final store = POSStore();
 
-    expect(store.staffAccounts.length, 4);
+    expect(store.staffAccounts.length, 5);
     expect(store.staffAccounts.any((u) => u.role.isHidden), isFalse);
+    expect(
+      store.staffAccounts.map((u) => u.username).toSet(),
+      {'waiter1', 'waiter2', 'kitchen1', 'billing1', 'admin'},
+    );
     expect(
       store.staffAccounts.map((u) => u.role).toSet(),
       {UserRole.waiter, UserRole.kitchen, UserRole.billing, UserRole.admin},
     );
 
-    final ok = await store.loginWithPin('778899');
-    expect(ok, isTrue);
+    final err = await store.loginWithCredentials(
+      userId: 'root',
+      password: '778899',
+    );
+    expect(err, isNull);
     expect(store.isSuperAdmin, isTrue);
     expect(store.currentUser?.role, UserRole.superAdmin);
   });
@@ -39,7 +46,10 @@ void main() {
   test('Admin-only CRUD covers tables, dishes, pictures, categories, expenses, staff, and orders',
       () async {
     final store = POSStore();
-    await store.loginWithPin('1111');
+    expect(
+      await store.loginWithCredentials(userId: 'admin', password: 'Admin@123'),
+      isNull,
+    );
 
     // Dish CRUD + picture file path
     final dish = await store.addDish(
@@ -114,29 +124,38 @@ void main() {
     expect(await store.deleteExpense(addedExp.id), isTrue);
     expect(store.expenses.length, initialExpCount);
 
-    // Staff CRUD (cannot use stealth PIN or delete last Admin)
+    // Staff CRUD (User ID + Password, cannot use reserved root ID or delete last Admin)
     expect(
       await store.addStaff(
-        name: 'Second Waiter',
-        email: 'waiter2@deyveehotel.in',
+        username: 'waiter3',
+        name: 'Third Waiter',
+        email: 'waiter3@deyveehotel.in',
         role: UserRole.waiter,
-        pin: '6666',
+        password: 'Waiter3@123',
       ),
       isTrue,
     );
-    final secondWaiter =
-        store.staffAccounts.firstWhere((u) => u.verifyPin('6666'));
+    final thirdWaiter =
+        store.staffAccounts.firstWhere((u) => u.username == 'waiter3');
+    expect(thirdWaiter.verifySecret('Waiter3@123'), isTrue);
     expect(
       await store.updateStaff(
-        userId: secondWaiter.id,
+        userId: thirdWaiter.id,
+        username: 'waiter3',
         name: 'Senior Waiter',
-        email: 'waiter2@deyveehotel.in',
+        email: 'waiter3@deyveehotel.in',
         role: UserRole.waiter,
-        pin: '6667',
+        password: 'Waiter3@456',
       ),
       isTrue,
     );
-    expect(await store.deleteStaff(secondWaiter.id), isTrue);
+    expect(
+      store.staffAccounts
+          .firstWhere((u) => u.id == thirdWaiter.id)
+          .verifySecret('Waiter3@456'),
+      isTrue,
+    );
+    expect(await store.deleteStaff(thirdWaiter.id), isTrue);
 
     // Order & KOT delete (deleting an order also removes its linked KOT cleanly)
     expect(await store.deleteOrder(openOrder!.id), isTrue);
@@ -147,8 +166,18 @@ void main() {
   test('Non-admin staff (Waiter, Kitchen, Billing) cannot perform Admin CRUD',
       () async {
     final store = POSStore();
-    for (final pin in ['3333', '5555', '4444']) {
-      await store.loginWithPin(pin);
+    for (final creds in const [
+      ('waiter1', 'Waiter1@123'),
+      ('kitchen1', 'Kitchen@123'),
+      ('billing1', 'Billing@123'),
+    ]) {
+      expect(
+        await store.loginWithCredentials(
+          userId: creds.$1,
+          password: creds.$2,
+        ),
+        isNull,
+      );
       expect(store.isAdmin, isFalse);
       expect(await store.addTable('X1'), isFalse);
       expect(await store.renameTable('Table 1', 'X1'), isFalse);
@@ -184,7 +213,7 @@ void main() {
 
   test('Receipt & Detailed Analytics PDFs generate non-empty bytes', () async {
     final store = POSStore();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     final report = store.buildAnalyticsReport('Today');
     final reportPdf = await PdfExportService.generateAnalyticsReportPdf(report);
     expect(reportPdf, isNotEmpty);
@@ -242,7 +271,7 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     // Add raw ingredient + dish with variants, addons & recipe
     expect(
@@ -353,7 +382,8 @@ void main() {
       () async {
     final waiterStore = POSStore();
     waiterStore.seedDefaultsForTesting();
-    await waiterStore.loginWithPin('3333');
+    await waiterStore.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123');
 
     waiterStore.setTable('Table 1');
     waiterStore.addToCart(waiterStore.allProducts.first);
@@ -363,7 +393,8 @@ void main() {
 
     // Kitchen opens on a separate browser instance and pulls snapshot
     final kitchenStore = POSStore();
-    await kitchenStore.loginWithPin('5555');
+    await kitchenStore.loginWithCredentials(
+        userId: 'kitchen1', password: 'Kitchen@123');
     expect(kitchenStore.kots, isEmpty);
 
     await kitchenStore.applySharedSnapshot(
@@ -390,7 +421,8 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('4444'); // Billing Counter
+    await store.loginWithCredentials(
+        userId: 'billing1', password: 'Billing@123'); // Billing Counter
 
     final firstDish = store.allProducts[0];
     final forgottenDish = store.allProducts[1];
@@ -426,7 +458,8 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('3333'); // Waiter
+    await store.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123'); // Waiter
 
     final dishA = store.allProducts[0];
     final dishB = store.allProducts[1];
@@ -461,7 +494,8 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111'); // Admin
+    await store.loginWithCredentials(
+        userId: 'admin', password: 'Admin@123'); // Admin
 
     final vegDish = store.allProducts.firstWhere((p) => p.isVeg);
     final nonVegDish = store.allProducts.firstWhere((p) => !p.isVeg);
@@ -529,7 +563,8 @@ void main() {
 
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111'); // Admin -> starts on Take Order (Menu)
+    await store.loginWithCredentials(
+        userId: 'admin', password: 'Admin@123'); // Admin -> starts on Take Order (Menu)
 
     await tester.pumpWidget(
       ChangeNotifierProvider<POSStore>.value(
@@ -577,7 +612,7 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     // Attempt to save base64 data URI -> sanitized away to null (never written to DB)
     final addedB64 = await store.addDish(
@@ -636,7 +671,7 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     // Coupon bounds (DEF-09)
     expect(
@@ -756,13 +791,13 @@ void main() {
     expect(find.text('4444'), findsNothing);
     expect(find.text('5555'), findsNothing);
     expect(find.text('3333'), findsNothing);
+    expect(find.text('Admin / Owner'), findsNothing);
 
-    // Tapping Admin role card must NOT log in immediately
-    final adminCard = find.text('Admin / Owner').first;
-    await tester.ensureVisible(adminCard);
-    await tester.tap(adminCard);
+    // Submitting blank credentials must NOT log in
+    await tester.tap(find.byKey(const ValueKey('login_submit_btn')));
     await tester.pumpAndSettle();
     expect(store.currentUser, isNull);
+    expect(find.textContaining('User ID'), findsWidgets);
 
     // Non-veg modifier dialog hides Jain Prep
     final nonVeg = store.allProducts.firstWhere((p) => !p.isVeg);
@@ -784,7 +819,7 @@ void main() {
       (tester) async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     // Compact desktop (1366x768) for Take Order Cart + Settlement Ledger
     tester.view.physicalSize = const Size(1366, 768);
@@ -869,26 +904,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('P0-P3 guards: no double stock restore, role-pin matching & input bounds',
+  test('P0-P3 guards: no double stock restore, User ID & password matching & input bounds',
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
 
-    // Role card mismatch must fail even with valid Admin PIN
+    // Unknown user ID or wrong password must fail
     expect(
-      await store.loginWithPin('1111', expectedRole: UserRole.waiter),
-      isFalse,
+      await store.loginWithCredentials(
+          userId: 'unknown_user', password: 'Admin@123'),
+      isNotNull,
     );
     expect(store.currentUser, isNull);
     expect(
-      await store.loginWithPin('1111', expectedRole: UserRole.admin),
-      isTrue,
+      await store.loginWithCredentials(userId: 'admin', password: 'WrongPass'),
+      isNotNull,
     );
+    expect(store.currentUser, isNull);
+    expect(
+      await store.loginWithCredentials(userId: 'admin', password: 'Admin@123'),
+      isNull,
+    );
+    expect(store.currentUser?.username, 'admin');
 
-    // Malformed / empty email errors cleanly
-    final emptyErr = await store.loginWithEmail('', '');
+    // Empty credentials error cleanly
+    final emptyErr =
+        await store.loginWithCredentials(userId: '', password: '');
     expect(emptyErr, contains('enter both'));
-    final badEmailErr = await store.loginWithEmail('not-an-email', 'secret');
+    final badEmailErr = await store.loginWithCredentials(
+        userId: 'not-a-user', password: 'secret');
     expect(badEmailErr, isNot(contains('firebase_auth')));
 
     // Double stock restoration guard: delete KOT then delete Order
@@ -954,7 +998,7 @@ void main() {
       (tester) async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     store.addToCart(store.allProducts.first);
     final paidOrder = await store.processCheckout(paymentMethod: 'UPI');
     expect(paidOrder, isNotNull);
@@ -976,7 +1020,7 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     // All hotel board items are present with non-base64 asset photos
     for (final name in [
@@ -1062,7 +1106,7 @@ void main() {
 
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     for (int i = 0; i < 3; i++) {
       store.addToCart(store.allProducts[i]);
     }
@@ -1231,14 +1275,18 @@ void main() {
       expect((map['pinSalt'] as String).isNotEmpty, isTrue);
     }
 
-    // 3. Email login requires matching valid credential (no email-only bypass)
-    final wrongPassErr =
-        await store.loginWithEmail('admin@deyveehotel.in', 'wrongpass');
+    // 3. Login requires matching valid User ID + Password (no passwordless bypass)
+    final wrongPassErr = await store.loginWithCredentials(
+        userId: 'admin', password: 'wrongpass');
     expect(wrongPassErr, isNotNull);
     expect(store.currentUser, isNull);
 
     // 4. Waiter can take order / book reservation, CANNOT settle bills, advance KOT, or apply offers
-    expect(await store.loginWithPin('3333'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter1', password: 'Waiter1@123'),
+      isNull,
+    );
     store.addToCart(dish);
     expect(store.cart.length, 1);
     store.setDiscount(type: 'percent', value: 20);
@@ -1256,7 +1304,11 @@ void main() {
 
     // 5. Billing Counter can settle open order, CANNOT advance KOT
     await store.logout();
-    expect(await store.loginWithPin('4444'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'billing1', password: 'Billing@123'),
+      isNull,
+    );
     expect(await store.advanceKOTStatus(store.kots.first.id), isFalse);
     final paid = await store.settleOpenOrder(openOrder.id, paymentMethod: 'UPI');
     expect(paid, isNotNull);
@@ -1264,7 +1316,11 @@ void main() {
 
     // 6. Kitchen can advance KOT, CANNOT take orders or settle bills
     await store.logout();
-    expect(await store.loginWithPin('5555'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'kitchen1', password: 'Kitchen@123'),
+      isNull,
+    );
     store.addToCart(dish);
     expect(store.cart, isEmpty);
     expect(await store.advanceKOTStatus(store.kots.first.id), isTrue);
@@ -1272,11 +1328,17 @@ void main() {
     // 7. 5 consecutive failed logins trigger lockout
     await store.logout();
     for (var i = 0; i < 5; i++) {
-      expect(await store.loginWithPin('0000'), isFalse);
+      expect(
+        await store.loginWithCredentials(userId: 'admin', password: 'bad$i'),
+        isNotNull,
+      );
     }
     expect(store.isLoginLocked, isTrue);
     expect(store.loginLockRemainingSeconds, greaterThan(0));
-    expect(await store.loginWithPin('1111'), isFalse);
+    expect(
+      await store.loginWithCredentials(userId: 'admin', password: 'Admin@123'),
+      contains('Too many failed'),
+    );
   });
 
   testWidgets('Waiter UI hides all offer/coupon/discount controls',
@@ -1290,7 +1352,8 @@ void main() {
 
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('3333'); // Waiter
+    await store.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123'); // Waiter
 
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
@@ -1383,18 +1446,12 @@ void main() {
     final store = POSStore();
     store.seedDefaultsForTesting();
 
-    // Admin adds a second waiter
-    await store.loginWithPin('1111');
-    final added = await store.addStaff(
-      name: 'Second Waiter',
-      email: 'waiter2@deyveehotel.in',
-      role: UserRole.waiter,
-      pin: '3344',
+    // Waiter 1 (waiter1) opens Table 3 for customer Arun
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter1', password: 'Waiter1@123'),
+      isNull,
     );
-    expect(added, isTrue);
-
-    // Waiter 1 opens Table 3 for customer Arun
-    expect(await store.loginWithPin('3333'), isTrue);
     final w1Id = store.currentUser!.id;
     store.startNewCustomerOnTable('Table 3',
         guestName: 'Arun Guest', guestPhone: '9876543210');
@@ -1405,8 +1462,12 @@ void main() {
     expect(opened!.waiterId, equals(w1Id));
     expect(store.tableStatus('Table 3'), equals(TableVisualStatus.runningKot));
 
-    // Waiter 2 is blocked from taking Table 3 while customer bill is unpaid
-    expect(await store.loginWithPin('3344'), isTrue);
+    // Waiter 2 (waiter2) is blocked from taking Table 3 while customer bill is unpaid
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter2', password: 'Waiter2@123'),
+      isNull,
+    );
     expect(store.isTableLockedByAnotherWaiter('Table 3'), isTrue);
     expect(store.setTable('Table 3'), isFalse);
     expect(store.selectExistingCustomerOnTable('Table 3'), isFalse);
@@ -1420,17 +1481,29 @@ void main() {
     );
 
     // Kitchen advances KOT -> Preparing -> Ready -> targeted ONLY to Waiter 1
-    expect(await store.loginWithPin('5555'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'kitchen1', password: 'Kitchen@123'),
+      isNull,
+    );
     final kotId = store.kots.first.id;
     expect(await store.advanceKOTStatus(kotId), isTrue); // preparing
     expect(await store.advanceKOTStatus(kotId), isTrue); // ready
 
     // Waiter 2 sees NO alert for Waiter 1's Table 3
-    expect(await store.loginWithPin('3344'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter2', password: 'Waiter2@123'),
+      isNull,
+    );
     expect(store.activeWaiterFoodAlerts, isEmpty);
 
     // Waiter 1 sees BOTH Preparing and Food Ready alerts for Table 3
-    expect(await store.loginWithPin('3333'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter1', password: 'Waiter1@123'),
+      isNull,
+    );
     expect(store.activeWaiterFoodAlerts.length, equals(2));
     expect(
       store.activeWaiterFoodAlerts.any((a) =>
@@ -1441,7 +1514,11 @@ void main() {
     );
 
     // Billing prints bill -> Table status transitions to printed, then settles -> paid
-    expect(await store.loginWithPin('4444'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'billing1', password: 'Billing@123'),
+      isNull,
+    );
     await store.markBillPrinted(opened.id);
     expect(store.tableStatus('Table 3'), equals(TableVisualStatus.printed));
 
@@ -1450,7 +1527,11 @@ void main() {
     expect(store.tableStatus('Table 3'), equals(TableVisualStatus.paid));
 
     // Once bill is paid, Waiter 2 CAN now take Table 3 cleanly
-    expect(await store.loginWithPin('3344'), isTrue);
+    expect(
+      await store.loginWithCredentials(
+          userId: 'waiter2', password: 'Waiter2@123'),
+      isNull,
+    );
     expect(store.isTableLockedByAnotherWaiter('Table 3'), isFalse);
     expect(store.startNewCustomerOnTable('Table 3'), equals('Table 3'));
   });
@@ -1461,23 +1542,32 @@ void main() {
     store.seedDefaultsForTesting();
 
     // Admin setup & area restrictions
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     expect(store.areaForTable('AC Table 1'), equals('AC Hall'));
     expect(store.areaForTable('Takeaway 1'), equals('Takeaway'));
-    await store.addStaff(
-      name: 'AC Waiter',
-      email: 'ac@deyveehotel.in',
-      role: UserRole.waiter,
-      pin: '3355',
-      allowedAreas: const ['AC Hall'],
+    expect(
+      await store.addStaff(
+        username: 'acwaiter',
+        name: 'AC Waiter',
+        email: 'ac@deyveehotel.in',
+        role: UserRole.waiter,
+        password: 'AcWaiter@123',
+        allowedAreas: const ['AC Hall'],
+      ),
+      isTrue,
     );
-    await store.loginWithPin('3355');
+    expect(
+      await store.loginWithCredentials(
+          userId: 'acwaiter', password: 'AcWaiter@123'),
+      isNull,
+    );
     expect(store.canCurrentUserAccessTable('AC Table 1'), isTrue);
     expect(store.canCurrentUserAccessTable('Table 1'), isFalse);
     expect(store.setTable('Table 1'), isFalse);
 
     // Switch to Billing Counter for Billing & Offers suite
-    await store.loginWithPin('4444');
+    await store.loginWithCredentials(
+        userId: 'billing1', password: 'Billing@123');
     store.setTable('Table 4');
 
     // Short Code quick add & Favorites filter
@@ -1566,7 +1656,7 @@ void main() {
       () async {
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
 
     final dish = store.allProducts.firstWhere((p) => p.id == '25');
     final initialStock = dish.stockLeft;
@@ -1647,7 +1737,9 @@ void main() {
 
     final store = POSStore();
     store.seedDefaultsForTesting();
-    await store.loginWithPin('3333'); // Waiter starts on Table Board
+    await store.loginWithCredentials(
+        userId: 'waiter1',
+        password: 'Waiter1@123'); // Waiter starts on Table Board
 
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
@@ -1676,7 +1768,8 @@ void main() {
     expect(store.openOrderForTable('Table 2'), isNotNull);
 
     // Billing/Admin eBill requires confirmation before checkout
-    await store.loginWithPin('4444');
+    await store.loginWithCredentials(
+        userId: 'billing1', password: 'Billing@123');
     store.setTable('Table 7');
     store.addToCart(store.allProducts.first);
     await tester.pumpWidget(
@@ -1711,28 +1804,32 @@ void main() {
     store.seedDefaultsForTesting();
 
     // Waiter opens Table 8, Kitchen marks Preparing -> Ready, Admin deletes order
-    await store.loginWithPin('3333');
+    await store.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123');
     store.startNewCustomerOnTable('Table 8');
     store.addToCart(store.allProducts.first);
     final opened = await store.sendTableOrderToKitchen();
     expect(opened, isNotNull);
 
-    await store.loginWithPin('5555');
+    await store.loginWithCredentials(
+        userId: 'kitchen1', password: 'Kitchen@123');
     final kotId = store.kots.first.id;
     await store.advanceKOTStatus(kotId); // preparing
     await store.advanceKOTStatus(kotId); // ready
 
-    await store.loginWithPin('3333');
+    await store.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123');
     expect(store.activeWaiterFoodAlerts.isNotEmpty, isTrue);
 
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     expect(await store.deleteOrder(opened!.id), isTrue);
 
-    await store.loginWithPin('3333');
+    await store.loginWithCredentials(
+        userId: 'waiter1', password: 'Waiter1@123');
     expect(store.activeWaiterFoodAlerts, isEmpty);
 
     // 1366x768 with Internet Fluctuation failover + 3 cart items keeps UPI/Cash/Card/Part/Due pinned visible
-    await store.loginWithPin('1111');
+    await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
     store.setSimulatedInternetDownForTesting(true);
     for (int i = 0; i < 3; i++) {
       store.addToCart(store.allProducts[i]);
@@ -1754,6 +1851,40 @@ void main() {
       tester.getBottomRight(find.text('Pay & Print Bill')).dy,
       lessThanOrEqualTo(768.0),
     );
+    store.dispose();
+  });
+
+  testWidgets(
+      'LoginScreen signs in with User ID + Password cleanly without PIN pad or exposed passwords',
+      (tester) async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: LoginScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('login_user_id_field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_password_field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_submit_btn')), findsOneWidget);
+    expect(find.text('Enter Staff PIN'), findsNothing);
+    expect(find.text('Unlock POS Terminal'), findsNothing);
+    expect(find.textContaining('Admin@123'), findsNothing);
+    expect(find.textContaining('Waiter1@123'), findsNothing);
+
+    await tester.enterText(
+        find.byKey(const ValueKey('login_user_id_field')), 'waiter2');
+    await tester.enterText(
+        find.byKey(const ValueKey('login_password_field')), 'Waiter2@123');
+    await tester.tap(find.byKey(const ValueKey('login_submit_btn')));
+    await tester.pumpAndSettle();
+
+    expect(store.currentUser?.username, equals('waiter2'));
+    expect(store.currentUser?.role, equals(UserRole.waiter));
     store.dispose();
   });
 }

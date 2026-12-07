@@ -82,8 +82,9 @@ class LocalStateSyncService {
     return resolved.toString();
   }
 
+
   Future<({bool ok, bool reachable, String? token, int? lockoutSeconds, String? error})>
-      authenticateWithPin(String pin, {String? expectedRole}) async {
+      authenticateWithCredentials(String userId, String password) async {
     final endpoint = _resolveEndpoint('/api/auth/login');
     if (endpoint == null) {
       return (
@@ -99,10 +100,7 @@ class LocalStateSyncService {
           .post(
             endpoint,
             headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'pin': pin,
-              'expectedRole': ?expectedRole,
-            }),
+            body: jsonEncode({'username': userId, 'password': password}),
           )
           .timeout(const Duration(seconds: 3));
       lastProbeReachable = true;
@@ -145,63 +143,8 @@ class LocalStateSyncService {
   }
 
   Future<({bool ok, bool reachable, String? token, int? lockoutSeconds, String? error})>
-      authenticateWithEmail(String email, String password) async {
-    final endpoint = _resolveEndpoint('/api/auth/login');
-    if (endpoint == null) {
-      return (
-        ok: false,
-        reachable: false,
-        token: null,
-        lockoutSeconds: null,
-        error: null,
-      );
-    }
-    try {
-      final res = await http
-          .post(
-            endpoint,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'email': email, 'password': password}),
-          )
-          .timeout(const Duration(seconds: 3));
-      lastProbeReachable = true;
-      final decoded = jsonDecode(res.body);
-      if (res.statusCode == 200 &&
-          decoded is Map<String, dynamic> &&
-          decoded['ok'] == true) {
-        final token = decoded['token']?.toString();
-        setAuthToken(token);
-        return (
-          ok: hasAuthToken,
-          reachable: true,
-          token: _authToken,
-          lockoutSeconds: null,
-          error: null,
-        );
-      }
-      final lockSec = decoded is Map
-          ? (decoded['retryAfterSeconds'] as num?)?.toInt()
-          : null;
-      final errMsg =
-          decoded is Map ? decoded['error']?.toString() : null;
-      return (
-        ok: false,
-        reachable: true,
-        token: null,
-        lockoutSeconds: lockSec,
-        error: errMsg,
-      );
-    } catch (_) {
-      lastProbeReachable = false;
-      return (
-        ok: false,
-        reachable: false,
-        token: null,
-        lockoutSeconds: null,
-        error: null,
-      );
-    }
-  }
+      authenticateWithEmail(String email, String password) =>
+          authenticateWithCredentials(email, password);
 
   Future<void> logoutFromHub() async {
     final endpoint = _resolveEndpoint('/api/auth/logout');

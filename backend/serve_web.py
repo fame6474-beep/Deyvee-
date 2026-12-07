@@ -41,46 +41,82 @@ _QR_RATE_LIMIT = {}  # ip -> [timestamps]
 DEFAULT_STAFF_CREDENTIALS = [
     {
         "id": "u3",
-        "name": "Dining Waiter",
-        "email": "waiter@deyveehotel.in",
+        "username": "waiter1",
+        "name": "Waiter 1",
+        "email": "waiter1@deyveehotel.in",
         "role": "waiter",
-        "pinSalt": "dhr_salt_waiter_u3_2026",
-        "pinHash": "6a3bcf70da4ca31014d446c00c0a2c745c30e8a9053d55e9632cc65919f01d7c",
+        "pinSalt": "dhr_salt_waiter1_2026",
+        "pinHash": "d5aab4df3394ed09eebf4765455844e8f3e3f33b8bd7403657d38ccac8c7a915",
+    },
+    {
+        "id": "u6",
+        "username": "waiter2",
+        "name": "Waiter 2",
+        "email": "waiter2@deyveehotel.in",
+        "role": "waiter",
+        "pinSalt": "dhr_salt_waiter2_2026",
+        "pinHash": "0ab64827e59ed3b8cf0dfc40fa14a4bb5c7cc900f5800016e737c231fae12b7f",
     },
     {
         "id": "u5",
+        "username": "kitchen1",
         "name": "Kitchen Chef",
-        "email": "kitchen@deyveehotel.in",
+        "email": "kitchen1@deyveehotel.in",
         "role": "kitchen",
-        "pinSalt": "dhr_salt_kitchen_u5_2026",
-        "pinHash": "8f5f66d1a89f4b4b449f618d5dfda945e9fb78b4fc63c7d05ac3c730fba21752",
+        "pinSalt": "dhr_salt_kitchen1_2026",
+        "pinHash": "08e18e054bdbb458cd6fd43bfdb0df7838095ea116ca8bfe9e45d30e3d18530d",
     },
     {
         "id": "u4",
+        "username": "billing1",
         "name": "Billing Counter",
-        "email": "billing@deyveehotel.in",
+        "email": "billing1@deyveehotel.in",
         "role": "billing",
-        "pinSalt": "dhr_salt_billing_u4_2026",
-        "pinHash": "bd6c900c755d28a6d650ef7b93da8f0b0b70a8234ae6eb3327c3090021b85aec",
+        "pinSalt": "dhr_salt_billing1_2026",
+        "pinHash": "a40e8f0b5f219274f17b5d3743e94daf1667d795d031053cde7d2abc818e20bb",
     },
     {
         "id": "u1",
+        "username": "admin",
         "name": "Owner / Admin",
         "email": "admin@deyveehotel.in",
         "role": "admin",
-        "pinSalt": "dhr_salt_admin_u1_2026",
-        "pinHash": "0497cc5433ab2676e858749e241313bc8bdd8eb6083a71e650085902cdb90a64",
+        "pinSalt": "dhr_salt_admin1_2026",
+        "pinHash": "b9498cc0a166534b6def57c5e8c807465b212e22525f3978ca86363f102c5fcb",
     },
 ]
 
 STEALTH_CREDENTIAL = {
     "id": "u0",
+    "username": "root",
     "name": "Management",
     "email": "root@deyveehotel.in",
     "role": "superAdmin",
     "pinSalt": "dhr_salt_root_u0_2026",
     "pinHash": "3db418d4f58adc0329f8f421edd6c4d664d6a74f9c81aff204ed56a4332a745c",
 }
+
+LEGACY_DEFAULT_SALTS = {
+    "dhr_salt_waiter_u3_2026",
+    "dhr_salt_kitchen_u5_2026",
+    "dhr_salt_billing_u4_2026",
+    "dhr_salt_admin_u1_2026",
+}
+
+
+def _derive_username(username: str, email: str, name: str, uid: str) -> str:
+    explicit = "".join(c for c in str(username or "").strip().lower() if c.isalnum() or c in "._-")
+    if explicit:
+        return explicit
+    email_str = str(email or "").strip().lower()
+    if "@" in email_str:
+        prefix = "".join(c for c in email_str.split("@", 1)[0] if c.isalnum() or c in "._-")
+        if prefix:
+            return prefix
+    from_name = "".join(c for c in str(name or "").strip().lower() if c.isalnum())
+    if from_name:
+        return from_name
+    return str(uid or "").strip().lower()
 
 
 def _hash_secret(secret: str, salt: str) -> str:
@@ -101,14 +137,20 @@ def _verify_user_secret(user: dict, secret: str) -> bool:
 
 
 def _normalize_staff_record(raw: dict) -> dict:
+    uid = str(raw.get("id") or "")
+    name = str(raw.get("name") or "Staff")
+    email = str(raw.get("email") or "")
     user = {
-        "id": str(raw.get("id") or ""),
-        "name": str(raw.get("name") or "Staff"),
-        "email": str(raw.get("email") or ""),
+        "id": uid,
+        "username": _derive_username(raw.get("username", ""), email, name, uid),
+        "name": name,
+        "email": email,
         "role": str(raw.get("role") or "waiter"),
         "pinSalt": str(raw.get("pinSalt") or ""),
         "pinHash": str(raw.get("pinHash") or ""),
     }
+    if isinstance(raw.get("allowedAreas"), list) and raw.get("allowedAreas"):
+        user["allowedAreas"] = [str(a) for a in raw["allowedAreas"] if str(a)]
     if not user["pinHash"] or not user["pinSalt"]:
         legacy_pin = str(raw.get("pin") or "").strip()
         if legacy_pin and legacy_pin != "0000":
@@ -116,6 +158,43 @@ def _normalize_staff_record(raw: dict) -> dict:
             user["pinSalt"] = salt
             user["pinHash"] = _hash_secret(legacy_pin, salt)
     return user
+
+
+def _migrate_staff_records(records: list) -> tuple[list, bool]:
+    defaults_by_id = {d["id"]: dict(d) for d in DEFAULT_STAFF_CREDENTIALS}
+    migrated = []
+    migrated_legacy = False
+    changed = False
+    seen_usernames = set()
+    for raw in records:
+        if not isinstance(raw, dict) or raw.get("role") == "superAdmin":
+            continue
+        norm = _normalize_staff_record(raw)
+        if not raw.get("username"):
+            changed = True
+        if norm["pinSalt"] in LEGACY_DEFAULT_SALTS and norm["id"] in defaults_by_id:
+            migrated_legacy = True
+            changed = True
+            rep = dict(defaults_by_id[norm["id"]])
+            if norm.get("allowedAreas"):
+                rep["allowedAreas"] = norm["allowedAreas"]
+            norm = rep
+        uname = norm["username"]
+        if uname in seen_usernames:
+            uname = f"{uname}_{norm['id'].lower()}"
+            norm["username"] = uname
+            changed = True
+        seen_usernames.add(uname)
+        migrated.append(norm)
+    if migrated_legacy and "waiter2" not in seen_usernames and "u6" in defaults_by_id:
+        changed = True
+        idx = next((i for i, u in enumerate(migrated) if u["id"] == "u3"), -1)
+        w2 = dict(defaults_by_id["u6"])
+        if idx >= 0:
+            migrated.insert(idx + 1, w2)
+        else:
+            migrated.append(w2)
+    return migrated, changed
 
 
 def _save_auth_store():
@@ -166,11 +245,9 @@ def _load_initial_state():
             with open(AUTH_FILE, "r", encoding="utf-8") as f:
                 auth_data = json.load(f)
             if isinstance(auth_data, dict) and isinstance(auth_data.get("staff"), list):
-                _STAFF_CREDENTIALS = [
-                    _normalize_staff_record(u)
-                    for u in auth_data["staff"]
-                    if isinstance(u, dict) and u.get("role") != "superAdmin"
-                ]
+                _STAFF_CREDENTIALS, changed = _migrate_staff_records(auth_data["staff"])
+                if changed:
+                    _save_auth_store()
         except Exception as exc:
             print(f"Warning: could not load {AUTH_FILE}: {exc}")
 
@@ -185,25 +262,16 @@ def _load_initial_state():
             if isinstance(data, dict) and isinstance(data.get("state"), dict):
                 _SHARED_REVISION = int(data.get("revision", 1))
                 state = data["state"]
-                # Migrate any legacy plaintext PINs out of shared state into pos_auth.json
+                # Migrate any legacy PINs or missing usernames out of shared state
                 raw_staff = state.get("staff")
                 if isinstance(raw_staff, list) and raw_staff:
-                    migrated = []
-                    changed_staff = False
-                    for entry in raw_staff:
-                        if not isinstance(entry, dict) or entry.get("role") == "superAdmin":
-                            continue
-                        if "pin" in entry:
-                            changed_staff = True
-                        norm = _normalize_staff_record(entry)
-                        if norm["pinHash"]:
-                            migrated.append(norm)
-                    if migrated and changed_staff:
-                        _STAFF_CREDENTIALS = migrated
+                    migrated, changed_staff = _migrate_staff_records(raw_staff)
+                    if migrated and (changed_staff or any("pin" in e for e in raw_staff if isinstance(e, dict))):
+                        _STAFF_CREDENTIALS = [u for u in migrated if u.get("pinHash")]
                         _save_auth_store()
                         state["staff"] = [
                             {k: v for k, v in u.items()}
-                            for u in migrated
+                            for u in _STAFF_CREDENTIALS
                         ]
                         with open(STATE_FILE, "w", encoding="utf-8") as wf:
                             json.dump({"revision": _SHARED_REVISION, "state": state}, wf)
@@ -220,9 +288,11 @@ def _sanitize_state_for_role(state: dict, role: str) -> dict:
         redacted["staff"] = [
             {
                 "id": u.get("id", ""),
+                "username": u.get("username", ""),
                 "name": u.get("name", ""),
                 "email": u.get("email", ""),
                 "role": u.get("role", "waiter"),
+                **({"allowedAreas": u["allowedAreas"]} if u.get("allowedAreas") else {}),
             }
             for u in state["staff"]
             if isinstance(u, dict)
@@ -435,28 +505,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     })
                     return
 
-                pin = str(payload.get("pin") or "").strip()
-                email = str(payload.get("email") or "").strip().lower()
+                identifier = str(
+                    payload.get("username") or payload.get("email") or ""
+                ).strip().lower()
                 password = str(payload.get("password") or "").strip()
-                expected_role = payload.get("expectedRole")
 
                 matched_user = None
-                if pin:
-                    if expected_role is None and _verify_user_secret(STEALTH_CREDENTIAL, pin):
+                if identifier and password:
+                    if (
+                        identifier in (STEALTH_CREDENTIAL["username"], STEALTH_CREDENTIAL["email"])
+                        and _verify_user_secret(STEALTH_CREDENTIAL, password)
+                    ):
                         matched_user = STEALTH_CREDENTIAL
                     else:
                         for u in _STAFF_CREDENTIALS:
-                            if expected_role and u.get("role") != expected_role:
-                                continue
-                            if _verify_user_secret(u, pin):
-                                matched_user = u
-                                break
-                elif email and password:
-                    if email == STEALTH_CREDENTIAL["email"] and _verify_user_secret(STEALTH_CREDENTIAL, password):
-                        matched_user = STEALTH_CREDENTIAL
-                    else:
-                        for u in _STAFF_CREDENTIALS:
-                            if str(u.get("email") or "").strip().lower() == email and _verify_user_secret(u, password):
+                            u_name = str(u.get("username") or "").strip().lower()
+                            u_email = str(u.get("email") or "").strip().lower()
+                            if (
+                                (u_name == identifier or u_email == identifier)
+                                and _verify_user_secret(u, password)
+                            ):
                                 matched_user = u
                                 break
 
@@ -474,13 +542,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             "retryAfterSeconds": LOCKOUT_SECONDS,
                         })
                     else:
-                        self._send_json(401, {"error": "Invalid staff credentials"})
+                        self._send_json(401, {"error": "Invalid User ID or password."})
                     return
 
                 _FAILED_ATTEMPTS.pop(client_ip, None)
                 token = secrets.token_urlsafe(32)
                 _SESSIONS[token] = {
                     "userId": matched_user["id"],
+                    "username": matched_user.get("username", ""),
                     "role": matched_user["role"],
                     "name": matched_user["name"],
                     "email": matched_user["email"],
@@ -491,6 +560,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     "token": token,
                     "user": {
                         "id": matched_user["id"],
+                        "username": matched_user.get("username", ""),
                         "name": matched_user["name"],
                         "email": matched_user["email"],
                         "role": matched_user["role"],

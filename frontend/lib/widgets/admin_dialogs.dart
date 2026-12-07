@@ -1467,28 +1467,33 @@ class AdminStaffDialog extends StatefulWidget {
 
 class _AdminStaffDialogState extends State<AdminStaffDialog> {
   final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _usernameCtrl;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _emailCtrl;
-  late final TextEditingController _pinCtrl;
+  late final TextEditingController _passwordCtrl;
   late UserRole _role;
   late List<String> _allowedAreas;
+  bool _obscurePassword = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    _usernameCtrl =
+        TextEditingController(text: widget.existing?.username ?? '');
     _nameCtrl = TextEditingController(text: widget.existing?.name ?? '');
     _emailCtrl = TextEditingController(text: widget.existing?.email ?? '');
-    _pinCtrl = TextEditingController();
+    _passwordCtrl = TextEditingController();
     _role = widget.existing?.role ?? UserRole.waiter;
     _allowedAreas = List<String>.from(widget.existing?.allowedAreas ?? []);
   }
 
   @override
   void dispose() {
+    _usernameCtrl.dispose();
     _nameCtrl.dispose();
     _emailCtrl.dispose();
-    _pinCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
   }
 
@@ -1498,19 +1503,21 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
     bool ok;
     if (widget.existing == null) {
       ok = await store.addStaff(
+        username: _usernameCtrl.text,
         name: _nameCtrl.text,
         email: _emailCtrl.text,
         role: _role,
-        pin: _pinCtrl.text,
+        password: _passwordCtrl.text,
         allowedAreas: _allowedAreas,
       );
     } else {
       ok = await store.updateStaff(
         userId: widget.existing!.id,
+        username: _usernameCtrl.text,
         name: _nameCtrl.text,
         email: _emailCtrl.text,
         role: _role,
-        pin: _pinCtrl.text,
+        password: _passwordCtrl.text,
         allowedAreas: _allowedAreas,
       );
     }
@@ -1518,7 +1525,7 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
     if (ok) {
       Navigator.pop(context);
     } else {
-      setState(() => _error = 'PIN already in use or invalid role update.');
+      setState(() => _error = 'User ID already in use or invalid role update.');
     }
   }
 
@@ -1534,100 +1541,125 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
         width: 400,
         child: Form(
           key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Staff Name *',
-                  border: OutlineInputBorder(),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: _usernameCtrl,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: 'User ID *',
+                    hintText: 'e.g. waiter3, chef_raj',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) {
+                    final clean = (v ?? '').trim().toLowerCase();
+                    if (!RegExp(r'^[a-z0-9._-]{3,32}$').hasMatch(clean)) {
+                      return 'Use 3–32 chars (a-z, 0-9, ., _, -)';
+                    }
+                    return null;
+                  },
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _emailCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Email',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<UserRole>(
-                initialValue: roles.contains(_role) ? _role : UserRole.waiter,
-                decoration: const InputDecoration(
-                  labelText: 'Section / Role',
-                  border: OutlineInputBorder(),
-                ),
-                items: roles
-                    .map((r) =>
-                        DropdownMenuItem(value: r, child: Text(r.label)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => _role = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _pinCtrl,
-                keyboardType: TextInputType.number,
-                obscureText: true,
-                maxLength: 6,
-                decoration: InputDecoration(
-                  labelText: isEdit
-                      ? 'New 4–6 Digit PIN (leave blank to keep current)'
-                      : '4–6 Digit Login PIN *',
-                  counterText: '',
-                  border: const OutlineInputBorder(),
-                ),
-                validator: (v) {
-                  final clean = v?.trim() ?? '';
-                  if (isEdit && clean.isEmpty) return null;
-                  if (!RegExp(r'^\d{4,6}$').hasMatch(clean)) {
-                    return 'Enter 4–6 digits';
-                  }
-                  return null;
-                },
-              ),
-              if (_role == UserRole.waiter) ...[
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Allowed Table Zones (empty = all areas)',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
+                TextFormField(
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Staff Name *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _emailCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Email (optional)',
+                    border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: context.watch<POSStore>().tableZones.map((zone) {
-                    final selected = _allowedAreas.contains(zone);
-                    return FilterChip(
-                      label: Text(zone, style: const TextStyle(fontSize: 11.5)),
-                      selected: selected,
-                      onSelected: (v) {
-                        setState(() {
-                          if (v) {
-                            _allowedAreas.add(zone);
-                          } else {
-                            _allowedAreas.remove(zone);
-                          }
-                        });
-                      },
-                    );
-                  }).toList(),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<UserRole>(
+                  initialValue: roles.contains(_role) ? _role : UserRole.waiter,
+                  decoration: const InputDecoration(
+                    labelText: 'Section / Role',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: roles
+                      .map((r) =>
+                          DropdownMenuItem(value: r, child: Text(r.label)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _role = v);
+                  },
                 ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _passwordCtrl,
+                  obscureText: _obscurePassword,
+                  maxLength: 64,
+                  decoration: InputDecoration(
+                    labelText: isEdit
+                        ? 'New Password (leave blank to keep current)'
+                        : 'Login Password *',
+                    counterText: '',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                  ),
+                  validator: (v) {
+                    final clean = v?.trim() ?? '';
+                    if (isEdit && clean.isEmpty) return null;
+                    if (clean.length < 4 || clean.length > 64) {
+                      return 'Enter 4–64 characters';
+                    }
+                    return null;
+                  },
+                ),
+                if (_role == UserRole.waiter) ...[
+                  const SizedBox(height: 12),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Allowed Table Zones (empty = all areas)',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: context.watch<POSStore>().tableZones.map((zone) {
+                      final selected = _allowedAreas.contains(zone);
+                      return FilterChip(
+                        label: Text(zone, style: const TextStyle(fontSize: 11.5)),
+                        selected: selected,
+                        onSelected: (v) {
+                          setState(() {
+                            if (v) {
+                              _allowedAreas.add(zone);
+                            } else {
+                              _allowedAreas.remove(zone);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(_error!, style: const TextStyle(color: Color(0xFFB91C1C))),
+                ],
               ],
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: const TextStyle(color: Color(0xFF1E40AF))),
-              ],
-            ],
+            ),
           ),
         ),
       ),

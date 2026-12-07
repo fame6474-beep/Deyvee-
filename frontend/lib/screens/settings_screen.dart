@@ -276,7 +276,7 @@ class _StaffAccountsCard extends StatelessWidget {
             runSpacing: 8,
             children: [
               const Text(
-                'Staff Accounts & PINs',
+                'Staff Accounts & Credentials',
                 style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
@@ -320,7 +320,7 @@ class _StaffAccountsCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${s.email} · PIN: ••••',
+                          'ID: ${s.username} · ${s.email} · Password: ••••••',
                           style: const TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 13,
@@ -351,7 +351,7 @@ class _StaffAccountsCard extends StatelessWidget {
                           builder: (ctx) => AlertDialog(
                             title: const Text('Delete Staff Account?'),
                             content: Text(
-                              'Are you sure you want to remove ${s.name} (${s.role.label})? Their PIN will immediately stop working.',
+                              'Are you sure you want to remove ${s.name} (${s.role.label})? Their login credentials (${s.username}) will immediately stop working.',
                             ),
                             actions: [
                               TextButton(

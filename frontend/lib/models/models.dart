@@ -101,6 +101,7 @@ extension UserRoleExt on UserRole {
 
 class AppUser {
   final String id;
+  final String username;
   final String name;
   final String email;
   final UserRole role;
@@ -110,6 +111,7 @@ class AppUser {
 
   const AppUser({
     required this.id,
+    this.username = '',
     required this.name,
     required this.email,
     required this.role,
@@ -118,8 +120,26 @@ class AppUser {
     this.allowedAreas = const [],
   });
 
+  static String deriveUsername({
+    String username = '',
+    String email = '',
+    String name = '',
+    String id = '',
+  }) {
+    final explicit = username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+    if (explicit.isNotEmpty) return explicit;
+    if (email.contains('@')) {
+      final prefix = email.split('@').first.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+      if (prefix.isNotEmpty) return prefix;
+    }
+    final fromName = name.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+    if (fromName.isNotEmpty) return fromName;
+    return id.trim().toLowerCase();
+  }
+
   factory AppUser.withPin({
     required String id,
+    String username = '',
     required String name,
     required String email,
     required UserRole role,
@@ -132,6 +152,7 @@ class AppUser {
         : CredentialSecurity.generateSalt();
     return AppUser(
       id: id,
+      username: deriveUsername(username: username, email: email, name: name, id: id),
       name: name,
       email: email,
       role: role,
@@ -153,9 +174,12 @@ class AppUser {
     return CredentialSecurity.constantTimeEquals(candidateHash, pinHash);
   }
 
-  /// Serializes user metadata with salted credential hash (never plaintext PIN).
+  bool verifySecret(String candidateSecret) => verifyPin(candidateSecret);
+
+  /// Serializes user metadata with salted credential hash (never plaintext password/PIN).
   Map<String, dynamic> toMap() => {
         'id': id,
+        'username': deriveUsername(username: username, email: email, name: name, id: id),
         'name': name,
         'email': email,
         'role': role.name,
@@ -167,6 +191,7 @@ class AppUser {
   /// Serializes non-sensitive user profile without credential fields.
   Map<String, dynamic> toPublicMap() => {
         'id': id,
+        'username': deriveUsername(username: username, email: email, name: name, id: id),
         'name': name,
         'email': email,
         'role': role.name,
@@ -177,6 +202,12 @@ class AppUser {
     final id = map['id']?.toString() ?? '';
     final name = map['name']?.toString() ?? 'Staff';
     final email = map['email']?.toString() ?? '';
+    final username = deriveUsername(
+      username: map['username']?.toString() ?? '',
+      email: email,
+      name: name,
+      id: id,
+    );
     final role = UserRole.values.firstWhere(
       (r) => r.name == map['role'],
       orElse: () => UserRole.waiter,
@@ -190,6 +221,7 @@ class AppUser {
     if (salt.isNotEmpty && hash.isNotEmpty) {
       return AppUser(
         id: id,
+        username: username,
         name: name,
         email: email,
         role: role,
@@ -202,6 +234,7 @@ class AppUser {
     if (legacyPin.isNotEmpty && legacyPin != '0000') {
       return AppUser.withPin(
         id: id,
+        username: username,
         name: name,
         email: email,
         role: role,
@@ -211,6 +244,7 @@ class AppUser {
     }
     return AppUser(
       id: id,
+      username: username,
       name: name,
       email: email,
       role: role,

@@ -357,48 +357,145 @@ class POSStore extends ChangeNotifier {
     _loginLockedUntil = null;
   }
 
-  List<AppUser> staffAccounts = [
-    const AppUser(
+  static const List<AppUser> _defaultStaffAccounts = [
+    AppUser(
       id: 'u3',
-      name: 'Dining Waiter',
-      email: 'waiter@deyveehotel.in',
+      username: 'waiter1',
+      name: 'Waiter 1',
+      email: 'waiter1@deyveehotel.in',
       role: UserRole.waiter,
-      pinSalt: 'dhr_salt_waiter_u3_2026',
+      pinSalt: 'dhr_salt_waiter1_2026',
       pinHash:
-          '6a3bcf70da4ca31014d446c00c0a2c745c30e8a9053d55e9632cc65919f01d7c',
+          'd5aab4df3394ed09eebf4765455844e8f3e3f33b8bd7403657d38ccac8c7a915',
     ),
-    const AppUser(
+    AppUser(
+      id: 'u6',
+      username: 'waiter2',
+      name: 'Waiter 2',
+      email: 'waiter2@deyveehotel.in',
+      role: UserRole.waiter,
+      pinSalt: 'dhr_salt_waiter2_2026',
+      pinHash:
+          '0ab64827e59ed3b8cf0dfc40fa14a4bb5c7cc900f5800016e737c231fae12b7f',
+    ),
+    AppUser(
       id: 'u5',
+      username: 'kitchen1',
       name: 'Kitchen Chef',
-      email: 'kitchen@deyveehotel.in',
+      email: 'kitchen1@deyveehotel.in',
       role: UserRole.kitchen,
-      pinSalt: 'dhr_salt_kitchen_u5_2026',
+      pinSalt: 'dhr_salt_kitchen1_2026',
       pinHash:
-          '8f5f66d1a89f4b4b449f618d5dfda945e9fb78b4fc63c7d05ac3c730fba21752',
+          '08e18e054bdbb458cd6fd43bfdb0df7838095ea116ca8bfe9e45d30e3d18530d',
     ),
-    const AppUser(
+    AppUser(
       id: 'u4',
+      username: 'billing1',
       name: 'Billing Counter',
-      email: 'billing@deyveehotel.in',
+      email: 'billing1@deyveehotel.in',
       role: UserRole.billing,
-      pinSalt: 'dhr_salt_billing_u4_2026',
+      pinSalt: 'dhr_salt_billing1_2026',
       pinHash:
-          'bd6c900c755d28a6d650ef7b93da8f0b0b70a8234ae6eb3327c3090021b85aec',
+          'a40e8f0b5f219274f17b5d3743e94daf1667d795d031053cde7d2abc818e20bb',
     ),
-    const AppUser(
+    AppUser(
       id: 'u1',
+      username: 'admin',
       name: 'Owner / Admin',
       email: 'admin@deyveehotel.in',
       role: UserRole.admin,
-      pinSalt: 'dhr_salt_admin_u1_2026',
+      pinSalt: 'dhr_salt_admin1_2026',
       pinHash:
-          '0497cc5433ab2676e858749e241313bc8bdd8eb6083a71e650085902cdb90a64',
+          'b9498cc0a166534b6def57c5e8c807465b212e22525f3978ca86363f102c5fcb',
     ),
   ];
+
+  static const Set<String> _legacyDefaultSalts = {
+    'dhr_salt_waiter_u3_2026',
+    'dhr_salt_kitchen_u5_2026',
+    'dhr_salt_billing_u4_2026',
+    'dhr_salt_admin_u1_2026',
+  };
+
+  List<AppUser> staffAccounts = List<AppUser>.from(_defaultStaffAccounts);
+
+  static List<AppUser> _migrateStaffAccounts(List<AppUser> saved) {
+    final defaultsById = {for (final d in _defaultStaffAccounts) d.id: d};
+    var migratedAnyLegacyDefault = false;
+    final usedUsernames = <String>{};
+    final result = <AppUser>[];
+
+    for (final u in saved) {
+      if (u.role.isHidden) continue;
+      final isLegacyDefault = _legacyDefaultSalts.contains(u.pinSalt);
+      if (isLegacyDefault && defaultsById.containsKey(u.id)) {
+        migratedAnyLegacyDefault = true;
+        final replacement = defaultsById[u.id]!;
+        final upgraded = AppUser(
+          id: replacement.id,
+          username: replacement.username,
+          name: replacement.name,
+          email: replacement.email,
+          role: replacement.role,
+          pinSalt: replacement.pinSalt,
+          pinHash: replacement.pinHash,
+          allowedAreas: u.allowedAreas.isNotEmpty
+              ? u.allowedAreas
+              : replacement.allowedAreas,
+        );
+        usedUsernames.add(upgraded.username);
+        result.add(upgraded);
+        continue;
+      }
+      var uname = AppUser.deriveUsername(
+        username: u.username,
+        email: u.email,
+        name: u.name,
+        id: u.id,
+      );
+      if (uname == 'waiter' && defaultsById['u3'] != null && u.id == 'u3') {
+        uname = 'waiter1';
+      } else if (uname == 'kitchen' && u.id == 'u5') {
+        uname = 'kitchen1';
+      } else if (uname == 'billing' && u.id == 'u4') {
+        uname = 'billing1';
+      }
+      if (usedUsernames.contains(uname)) {
+        uname = '${uname}_${u.id.toLowerCase()}';
+      }
+      usedUsernames.add(uname);
+      result.add(
+        uname == u.username
+            ? u
+            : AppUser(
+                id: u.id,
+                username: uname,
+                name: u.name,
+                email: u.email,
+                role: u.role,
+                pinSalt: u.pinSalt,
+                pinHash: u.pinHash,
+                allowedAreas: u.allowedAreas,
+              ),
+      );
+    }
+
+    if (migratedAnyLegacyDefault && !usedUsernames.contains('waiter2')) {
+      final w2 = defaultsById['u6']!;
+      final idx = result.indexWhere((u) => u.id == 'u3');
+      if (idx >= 0) {
+        result.insert(idx + 1, w2);
+      } else {
+        result.add(w2);
+      }
+    }
+    return result.isEmpty ? List<AppUser>.from(_defaultStaffAccounts) : result;
+  }
 
   // Hidden system-level account — never listed in any visible UI
   static const AppUser _stealthAccount = AppUser(
     id: 'u0',
+    username: 'root',
     name: 'Management',
     email: 'root@deyveehotel.in',
     role: UserRole.superAdmin,
@@ -1613,7 +1710,9 @@ class POSStore extends ChangeNotifier {
 
     final savedStaff = offlineSync.loadStaffAccounts();
     if (savedStaff != null && savedStaff.isNotEmpty) {
-      staffAccounts = savedStaff;
+      final migrated = _migrateStaffAccounts(savedStaff);
+      staffAccounts = migrated;
+      await offlineSync.saveStaffAccounts(staffAccounts);
     } else {
       await offlineSync.saveStaffAccounts(staffAccounts);
     }
@@ -1921,21 +2020,34 @@ class POSStore extends ChangeNotifier {
         if (isInitialized) await offlineSync.saveExpenses(_expenses);
       }
       if (data['staff'] is List) {
-        staffAccounts = (data['staff'] as List)
+        final existingById = {for (final s in staffAccounts) s.id: s};
+        final incoming = (data['staff'] as List)
             .map((e) {
               final u = AppUser.fromMap(Map<String, dynamic>.from(e as Map));
+              final prev = existingById[u.id];
+              final cleanEmail = sanitizeDeyveeSpelling(u.email);
+              final cleanName = sanitizeDeyveeSpelling(u.name);
               return AppUser(
                 id: u.id,
-                name: sanitizeDeyveeSpelling(u.name),
-                email: sanitizeDeyveeSpelling(u.email),
+                username: u.username.isNotEmpty
+                    ? u.username
+                    : (prev?.username ??
+                        AppUser.deriveUsername(
+                          email: cleanEmail,
+                          name: cleanName,
+                          id: u.id,
+                        )),
+                name: cleanName,
+                email: cleanEmail,
                 role: u.role,
-                pinSalt: u.pinSalt,
-                pinHash: u.pinHash,
+                pinSalt: u.pinSalt.isNotEmpty ? u.pinSalt : (prev?.pinSalt ?? ''),
+                pinHash: u.pinHash.isNotEmpty ? u.pinHash : (prev?.pinHash ?? ''),
                 allowedAreas: u.allowedAreas,
               );
             })
             .where((u) => !u.role.isHidden)
             .toList();
+        staffAccounts = _migrateStaffAccounts(incoming);
         if (isInitialized) await offlineSync.saveStaffAccounts(staffAccounts);
       }
       if (data['rawIngredients'] is List) {
@@ -2673,93 +2785,49 @@ class POSStore extends ChangeNotifier {
   }
 
   // Auth Methods
-  Future<bool> loginWithPin(String pin, {UserRole? expectedRole}) async {
-    if (isLoginLocked) return false;
-    final cleanPin = pin.trim();
-    if (cleanPin.isEmpty) {
-      _recordFailedLogin();
-      notifyListeners();
-      return false;
-    }
-
-    if (expectedRole == null && _stealthAccount.verifyPin(cleanPin)) {
-      if (localSync.isSupported) {
-        final hubAuth = await localSync.authenticateWithPin(cleanPin);
-        if (hubAuth.reachable && !hubAuth.ok) {
-          _recordFailedLogin();
-          notifyListeners();
-          return false;
-        }
-      }
-      _resetLoginFailures();
-      currentUser = _stealthAccount;
-      navIndex = 0;
-      if (isInitialized) {
-        await offlineSync.saveCurrentUser(null);
-        await _startAuthenticatedSync();
-      }
-      notifyListeners();
-      return true;
-    }
-
-    final match = staffAccounts
-        .where((u) =>
-            u.verifyPin(cleanPin) &&
-            (expectedRole == null || u.role == expectedRole))
-        .toList();
-    if (match.isEmpty) {
-      _recordFailedLogin();
-      notifyListeners();
-      return false;
-    }
-
-    if (localSync.isSupported) {
-      final hubAuth = await localSync.authenticateWithPin(
-        cleanPin,
-        expectedRole: expectedRole?.name,
+  AppUser? _findStaffByUserId(String rawIdentifier) {
+    final clean = rawIdentifier.trim().toLowerCase();
+    if (clean.isEmpty) return null;
+    for (final user in staffAccounts) {
+      final uname = AppUser.deriveUsername(
+        username: user.username,
+        email: user.email,
+        name: user.name,
+        id: user.id,
       );
-      if (hubAuth.reachable && !hubAuth.ok) {
-        _recordFailedLogin();
-        notifyListeners();
-        return false;
-      }
-      if (hubAuth.ok && isInitialized) {
-        await offlineSync.saveLanAuthToken(hubAuth.token);
+      if (uname == clean || user.email.trim().toLowerCase() == clean) {
+        return user;
       }
     }
-
-    _resetLoginFailures();
-    currentUser = match.first;
-    navIndex = 0;
-    if (isInitialized) {
-      await offlineSync.saveCurrentUser(currentUser);
-      await _startAuthenticatedSync();
-    }
-    notifyListeners();
-    return true;
+    return null;
   }
 
-  Future<String?> loginWithEmail(String email, String password) async {
+  /// Authenticates staff using their User ID (or Email) and Password.
+  /// Returns `null` on success, or a human-readable error message.
+  Future<String?> loginWithCredentials({
+    required String userId,
+    required String password,
+  }) async {
     if (isLoginLocked) {
       return 'Too many failed sign-in attempts. Please wait ${loginLockRemainingSeconds}s and try again.';
     }
-    final cleanEmail = email.trim();
-    if (cleanEmail.isEmpty || password.isEmpty) {
-      return 'Please enter both staff email and password.';
+    final cleanId = userId.trim();
+    final cleanPassword = password.trim();
+    if (cleanId.isEmpty || cleanPassword.isEmpty) {
+      return 'Please enter both User ID and password.';
     }
-    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    if (!emailRegex.hasMatch(cleanEmail)) {
-      return 'Please enter a valid email address (e.g. admin@deyveehotel.in).';
-    }
-    if (cleanEmail.toLowerCase() == _stealthAccount.email &&
-        _stealthAccount.verifyPin(password)) {
+    final lowerId = cleanId.toLowerCase();
+
+    if ((lowerId == _stealthAccount.username ||
+            lowerId == _stealthAccount.email) &&
+        _stealthAccount.verifySecret(cleanPassword)) {
       if (localSync.isSupported) {
         final hubAuth =
-            await localSync.authenticateWithEmail(cleanEmail, password);
+            await localSync.authenticateWithCredentials(cleanId, cleanPassword);
         if (hubAuth.reachable && !hubAuth.ok) {
           _recordFailedLogin();
           notifyListeners();
-          return hubAuth.error ?? 'Invalid credentials.';
+          return hubAuth.error ?? 'Invalid User ID or password.';
         }
       }
       _resetLoginFailures();
@@ -2773,19 +2841,23 @@ class POSStore extends ChangeNotifier {
       return null;
     }
 
-    final staffMatch = staffAccounts
-        .where((u) => u.email.toLowerCase() == cleanEmail.toLowerCase())
-        .toList();
+    final matched = _findStaffByUserId(cleanId);
+    final firebaseEmail = matched != null
+        ? matched.email.trim()
+        : (cleanId.contains('@') ? cleanId : '');
 
-    if (firebase.isConnected) {
+    if (firebase.isConnected && firebaseEmail.contains('@')) {
       try {
-        final fbUser = await firebase.signInWithEmail(cleanEmail, password);
+        final fbUser = await firebase.signInWithEmail(firebaseEmail, cleanPassword);
         if (fbUser == null) {
-          _recordFailedLogin();
-          notifyListeners();
-          return 'Invalid email or password. Please check your credentials.';
+          // Allow local/LAN verification if staff exists with a local POS password
+          if (matched == null || !matched.verifySecret(cleanPassword)) {
+            _recordFailedLogin();
+            notifyListeners();
+            return 'Invalid User ID or password. Please check your credentials.';
+          }
         }
-        if (staffMatch.isEmpty) {
+        if (matched == null) {
           await firebase.signOut();
           _recordFailedLogin();
           notifyListeners();
@@ -2793,13 +2865,13 @@ class POSStore extends ChangeNotifier {
         }
         if (localSync.isSupported) {
           final hubAuth =
-              await localSync.authenticateWithEmail(cleanEmail, password);
+              await localSync.authenticateWithCredentials(cleanId, cleanPassword);
           if (hubAuth.ok && isInitialized) {
             await offlineSync.saveLanAuthToken(hubAuth.token);
           }
         }
         _resetLoginFailures();
-        currentUser = staffMatch.first;
+        currentUser = matched;
         navIndex = 0;
         if (isInitialized) {
           await offlineSync.saveCurrentUser(currentUser);
@@ -2808,41 +2880,50 @@ class POSStore extends ChangeNotifier {
         notifyListeners();
         return null;
       } catch (e) {
+        if (matched != null && matched.verifySecret(cleanPassword)) {
+          if (localSync.isSupported) {
+            final hubAuth = await localSync.authenticateWithCredentials(
+                cleanId, cleanPassword);
+            if (hubAuth.ok && isInitialized) {
+              await offlineSync.saveLanAuthToken(hubAuth.token);
+            }
+          }
+          _resetLoginFailures();
+          currentUser = matched;
+          navIndex = 0;
+          if (isInitialized) {
+            await offlineSync.saveCurrentUser(currentUser);
+            await _startAuthenticatedSync();
+          }
+          notifyListeners();
+          return null;
+        }
         _recordFailedLogin();
         notifyListeners();
         final raw = e.toString().toLowerCase();
-        if (raw.contains('invalid-email')) {
-          return 'Please enter a valid email address (e.g. admin@deyveehotel.in).';
-        }
-        if (raw.contains('wrong-password') ||
-            raw.contains('invalid-credential') ||
-            raw.contains('user-not-found')) {
-          return 'Invalid email or password. Please check your credentials.';
-        }
         if (raw.contains('too-many-requests')) {
           return 'Too many failed attempts. Please wait a moment and try again.';
         }
-        return 'Unable to sign in with email right now. Check Firebase credentials or use Staff PIN.';
+        return 'Invalid User ID or password. Please check your credentials.';
       }
     }
 
-    if (staffMatch.isEmpty) {
+    if (matched == null) {
       _recordFailedLogin();
       notifyListeners();
-      return 'Invalid email or password. Please check your credentials.';
+      return 'Invalid User ID or password. Please check your credentials.';
     }
 
-    final matched = staffMatch.first;
-    bool credentialVerified = matched.verifyPin(password);
+    bool credentialVerified = matched.verifySecret(cleanPassword);
     if (localSync.isSupported) {
       final hubAuth =
-          await localSync.authenticateWithEmail(cleanEmail, password);
+          await localSync.authenticateWithCredentials(cleanId, cleanPassword);
       if (hubAuth.reachable) {
         if (!hubAuth.ok) {
           _recordFailedLogin();
           notifyListeners();
           return hubAuth.error ??
-              'Invalid email or password. Please check your credentials.';
+              'Invalid User ID or password. Please check your credentials.';
         }
         credentialVerified = true;
         if (isInitialized) {
@@ -2854,7 +2935,7 @@ class POSStore extends ChangeNotifier {
     if (!credentialVerified) {
       _recordFailedLogin();
       notifyListeners();
-      return 'Invalid email or password. Please check your credentials.';
+      return 'Invalid User ID or password. Please check your credentials.';
     }
 
     _resetLoginFailures();
@@ -2867,6 +2948,9 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
     return null;
   }
+
+  Future<String?> loginWithEmail(String email, String password) =>
+      loginWithCredentials(userId: email, password: password);
 
   Future<void> logout() async {
     await _stopAuthenticatedSync();
@@ -4635,33 +4719,46 @@ class POSStore extends ChangeNotifier {
   }
 
   Future<bool> addStaff({
+    String username = '',
     required String name,
     required String email,
     required UserRole role,
-    required String pin,
+    String password = '',
+    String pin = '',
     List<String> allowedAreas = const [],
   }) async {
     if (!isAdmin || role.isHidden) return false;
     final cleanName = name.trim();
-    final cleanEmail = email.trim();
-    final cleanPin = pin.trim();
+    final cleanSecret =
+        password.trim().isNotEmpty ? password.trim() : pin.trim();
+    final cleanUsername = AppUser.deriveUsername(
+      username: username,
+      email: email,
+      name: cleanName,
+    );
     if (cleanName.isEmpty ||
-        cleanPin.length < 4 ||
-        cleanPin.length > 6 ||
-        !RegExp(r'^\d{4,6}$').hasMatch(cleanPin)) {
+        cleanUsername.length < 3 ||
+        cleanUsername.length > 32 ||
+        !RegExp(r'^[a-z0-9._-]+$').hasMatch(cleanUsername) ||
+        cleanSecret.length < 4 ||
+        cleanSecret.length > 64) {
       return false;
     }
-    if (_stealthAccount.verifyPin(cleanPin)) return false;
-    if (staffAccounts.any((s) => s.verifyPin(cleanPin))) return false;
+    if (cleanUsername == _stealthAccount.username ||
+        staffAccounts.any((s) => s.username.toLowerCase() == cleanUsername)) {
+      return false;
+    }
 
+    final cleanEmail = email.trim().isEmpty
+        ? '$cleanUsername@deyveehotel.in'
+        : email.trim();
     final user = AppUser.withPin(
       id: 'U-${_uuid.v4().substring(0, 5).toUpperCase()}',
+      username: cleanUsername,
       name: cleanName,
-      email: cleanEmail.isEmpty
-          ? '${role.name}@deyveehotel.in'
-          : cleanEmail,
+      email: cleanEmail,
       role: role,
-      pin: cleanPin,
+      pin: cleanSecret,
       allowedAreas: allowedAreas,
     );
     staffAccounts = [...staffAccounts, user];
@@ -4684,52 +4781,66 @@ class POSStore extends ChangeNotifier {
 
   Future<bool> updateStaff({
     required String userId,
+    String username = '',
     required String name,
     required String email,
     required UserRole role,
-    required String pin,
+    String password = '',
+    String pin = '',
     List<String>? allowedAreas,
   }) async {
     if (!isAdmin || role.isHidden) return false;
     final idx = staffAccounts.indexWhere((s) => s.id == userId);
     if (idx < 0) return false;
+    final prev = staffAccounts[idx];
     final cleanName = name.trim();
-    final cleanPin = pin.trim();
-    if (cleanName.isEmpty) return false;
-    if (cleanPin.isNotEmpty) {
-      if (cleanPin.length < 4 ||
-          cleanPin.length > 6 ||
-          !RegExp(r'^\d{4,6}$').hasMatch(cleanPin)) {
-        return false;
-      }
-      if (_stealthAccount.verifyPin(cleanPin)) return false;
-      if (staffAccounts.any((s) => s.id != userId && s.verifyPin(cleanPin))) {
-        return false;
-      }
+    final cleanSecret =
+        password.trim().isNotEmpty ? password.trim() : pin.trim();
+    final targetUsername = username.trim().isNotEmpty
+        ? AppUser.deriveUsername(username: username)
+        : prev.username;
+    if (cleanName.isEmpty ||
+        targetUsername.length < 3 ||
+        targetUsername.length > 32 ||
+        !RegExp(r'^[a-z0-9._-]+$').hasMatch(targetUsername)) {
+      return false;
+    }
+    if (targetUsername == _stealthAccount.username ||
+        staffAccounts.any((s) =>
+            s.id != userId && s.username.toLowerCase() == targetUsername)) {
+      return false;
+    }
+    if (cleanSecret.isNotEmpty &&
+        (cleanSecret.length < 4 || cleanSecret.length > 64)) {
+      return false;
     }
 
-    if (staffAccounts[idx].role == UserRole.admin &&
+    if (prev.role == UserRole.admin &&
         role != UserRole.admin &&
         staffAccounts.where((s) => s.role == UserRole.admin).length <= 1) {
       return false;
     }
 
-    final prev = staffAccounts[idx];
+    final cleanEmail = email.trim().isEmpty
+        ? '$targetUsername@deyveehotel.in'
+        : email.trim();
     final nextAreas = allowedAreas ?? prev.allowedAreas;
     final next = List<AppUser>.from(staffAccounts);
-    next[idx] = cleanPin.isNotEmpty
+    next[idx] = cleanSecret.isNotEmpty
         ? AppUser.withPin(
             id: userId,
+            username: targetUsername,
             name: cleanName,
-            email: email.trim(),
+            email: cleanEmail,
             role: role,
-            pin: cleanPin,
+            pin: cleanSecret,
             allowedAreas: nextAreas,
           )
         : AppUser(
             id: userId,
+            username: targetUsername,
             name: cleanName,
-            email: email.trim(),
+            email: cleanEmail,
             role: role,
             pinSalt: prev.pinSalt,
             pinHash: prev.pinHash,
