@@ -493,18 +493,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if err:
                 self._send_json(*err)
                 return
-            client_ip = self.client_address[0]
             now = time.time()
             with _AUTH_LOCK:
-                rec = _FAILED_ATTEMPTS.get(client_ip)
-                if rec and rec.get("lockedUntil", 0) > now:
-                    retry_after = int(rec["lockedUntil"] - now) + 1
-                    self._send_json(429, {
-                        "error": f"Too many failed login attempts. Try again in {retry_after}s.",
-                        "retryAfterSeconds": retry_after,
-                    })
-                    return
-
                 identifier = str(
                     payload.get("username") or payload.get("email") or ""
                 ).strip().lower()
@@ -529,23 +519,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                 break
 
                 if matched_user is None:
-                    prev_count = rec["count"] if rec else 0
-                    next_count = prev_count + 1
-                    locked_until = now + LOCKOUT_SECONDS if next_count >= MAX_FAILED_ATTEMPTS else 0
-                    _FAILED_ATTEMPTS[client_ip] = {
-                        "count": 0 if locked_until else next_count,
-                        "lockedUntil": locked_until,
-                    }
-                    if locked_until:
-                        self._send_json(429, {
-                            "error": f"Too many failed attempts. Locked for {LOCKOUT_SECONDS}s.",
-                            "retryAfterSeconds": LOCKOUT_SECONDS,
-                        })
-                    else:
-                        self._send_json(401, {"error": "Invalid User ID or password."})
+                    self._send_json(401, {"error": "Invalid User ID or password."})
                     return
 
-                _FAILED_ATTEMPTS.pop(client_ip, None)
+                _FAILED_ATTEMPTS.clear()
                 token = secrets.token_urlsafe(32)
                 _SESSIONS[token] = {
                     "userId": matched_user["id"],

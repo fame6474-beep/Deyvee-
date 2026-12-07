@@ -324,17 +324,9 @@ class POSStore extends ChangeNotifier {
   // Auth / RBAC — 4 visible staff sections + 1 hidden Super Admin
   AppUser? currentUser;
 
-  int _failedLoginAttempts = 0;
-  DateTime? _loginLockedUntil;
+  bool get isLoginLocked => false;
 
-  bool get isLoginLocked =>
-      _loginLockedUntil != null && DateTime.now().isBefore(_loginLockedUntil!);
-
-  int get loginLockRemainingSeconds {
-    if (_loginLockedUntil == null) return 0;
-    final diff = _loginLockedUntil!.difference(DateTime.now()).inSeconds;
-    return diff > 0 ? diff : 0;
-  }
+  int get loginLockRemainingSeconds => 0;
 
   bool get isAuthenticated => currentUser != null;
   bool get _canOrder => currentUser?.role.canTakeOrders ?? false;
@@ -345,17 +337,9 @@ class POSStore extends ChangeNotifier {
       currentUser?.role.canManageReservationsAndCRM ?? false;
   bool get _canManageInv => currentUser?.role.canManageInventory ?? false;
 
-  void _recordFailedLogin() {
-    _failedLoginAttempts += 1;
-    if (_failedLoginAttempts >= 5) {
-      _loginLockedUntil = DateTime.now().add(const Duration(seconds: 30));
-    }
-  }
+  void _recordFailedLogin() {}
 
-  void _resetLoginFailures() {
-    _failedLoginAttempts = 0;
-    _loginLockedUntil = null;
-  }
+  void _resetLoginFailures() {}
 
   static const List<AppUser> _defaultStaffAccounts = [
     AppUser(

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../state/pos_store.dart';
@@ -18,32 +16,12 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _error;
-  Timer? _lockoutTicker;
 
   @override
   void dispose() {
-    _lockoutTicker?.cancel();
     _userIdController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  void _syncLockoutTicker(bool isLocked) {
-    if (isLocked && (_lockoutTicker == null || !_lockoutTicker!.isActive)) {
-      _lockoutTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        final locked = context.read<POSStore>().isLoginLocked;
-        setState(() {
-          if (!locked) {
-            _lockoutTicker?.cancel();
-            _error = null;
-          }
-        });
-      });
-    } else if (!isLocked && _lockoutTicker != null) {
-      _lockoutTicker?.cancel();
-      _lockoutTicker = null;
-    }
   }
 
   Future<void> _submit() async {
@@ -62,18 +40,11 @@ class _LoginScreenState extends State<LoginScreen> {
       _submitting = false;
       _error = err;
     });
-    _syncLockoutTicker(store.isLoginLocked);
   }
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
-    final locked = store.isLoginLocked;
-    if (locked && (_lockoutTicker == null || !_lockoutTicker!.isActive)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _syncLockoutTicker(true);
-      });
-    }
 
     return Scaffold(
       backgroundColor: StitchColors.background,
@@ -118,29 +89,26 @@ class _LoginScreenState extends State<LoginScreen> {
                       color: StitchColors.textDark,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Waiter · Kitchen · Billing Counter · Admin',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: StitchColors.textMuted,
-                      fontSize: 14,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: store.isOnline
-                          ? StitchColors.successBg
-                          : StitchColors.warningBg,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Flexible(
+                        child: Text(
+                          'Waiter · Kitchen · Billing Counter · Admin',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: StitchColors.textMuted,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: store.isOnline ? 'Online' : 'Offline',
+                        child: Container(
+                          key: const ValueKey('login_status_dot'),
                           width: 9,
                           height: 9,
                           decoration: BoxDecoration(
@@ -150,33 +118,15 @@ class _LoginScreenState extends State<LoginScreen> {
                             shape: BoxShape.circle,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            !store.isOnline
-                                ? 'Offline Mode · Network Required'
-                                : (store.firebase.isConnected
-                                    ? 'Online Mode · Firebase Sync Active'
-                                    : 'Online Mode · Instant Sync Ready'),
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: store.isOnline
-                                  ? StitchColors.successText
-                                  : StitchColors.primaryDark,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
-                  Align(
+                  const SizedBox(height: 22),
+                  const Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
                       'Staff Login',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
                         color: StitchColors.textDark,
@@ -261,7 +211,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
-                  if (_error != null || store.isLoginLocked) ...[
+                  if (_error != null) ...[
                     const SizedBox(height: 14),
                     Container(
                       width: double.infinity,
@@ -281,9 +231,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              store.isLoginLocked
-                                  ? 'Too many failed attempts. Try again in ${store.loginLockRemainingSeconds}s.'
-                                  : _error!,
+                              _error!,
                               style: const TextStyle(
                                 color: StitchColors.errorText,
                                 fontSize: 13,
@@ -308,9 +256,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      onPressed: (_submitting || store.isLoginLocked)
-                          ? null
-                          : _submit,
+                      onPressed: _submitting ? null : _submit,
                       icon: _submitting
                           ? const SizedBox(
                               width: 18,

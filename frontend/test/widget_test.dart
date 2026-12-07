@@ -1325,7 +1325,7 @@ void main() {
     expect(store.cart, isEmpty);
     expect(await store.advanceKOTStatus(store.kots.first.id), isTrue);
 
-    // 7. 5 consecutive failed logins trigger lockout
+    // 7. Failed attempts are rejected immediately without long lockout delays on retry
     await store.logout();
     for (var i = 0; i < 5; i++) {
       expect(
@@ -1333,12 +1333,12 @@ void main() {
         isNotNull,
       );
     }
-    expect(store.isLoginLocked, isTrue);
-    expect(store.loginLockRemainingSeconds, greaterThan(0));
+    expect(store.isLoginLocked, isFalse);
     expect(
       await store.loginWithCredentials(userId: 'admin', password: 'Admin@123'),
-      contains('Too many failed'),
+      isNull,
     );
+    expect(store.currentUser?.username, equals('admin'));
   });
 
   testWidgets('Waiter UI hides all offer/coupon/discount controls',
@@ -1871,6 +1871,8 @@ void main() {
     expect(find.byKey(const ValueKey('login_user_id_field')), findsOneWidget);
     expect(find.byKey(const ValueKey('login_password_field')), findsOneWidget);
     expect(find.byKey(const ValueKey('login_submit_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_status_dot')), findsOneWidget);
+    expect(find.textContaining('Online Mode'), findsNothing);
     expect(find.text('Enter Staff PIN'), findsNothing);
     expect(find.text('Unlock POS Terminal'), findsNothing);
     expect(find.textContaining('Admin@123'), findsNothing);
