@@ -3124,63 +3124,6 @@ class _CartSectionState extends State<CartSection> {
                 ),
               ],
             ],
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: _PaymentChip(
-                    label: 'UPI',
-                    icon: Icons.qr_code_2,
-                    selected: _paymentMethod == 'UPI',
-                    onTap: () => setState(() => _paymentMethod = 'UPI'),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _PaymentChip(
-                    label: 'Cash',
-                    icon: Icons.payments_outlined,
-                    selected: _paymentMethod == 'Cash',
-                    onTap: () => setState(() => _paymentMethod = 'Cash'),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _PaymentChip(
-                    label: 'Card',
-                    icon: Icons.credit_card,
-                    selected: _paymentMethod == 'Card',
-                    onTap: () => setState(() => _paymentMethod = 'Card'),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _PaymentChip(
-                    label: 'Part',
-                    icon: Icons.call_split,
-                    selected: _paymentMethod == 'Part',
-                    onTap: () => setState(() {
-                      _paymentMethod = 'Part';
-                      final due = store.cartGrandTotal > 0
-                          ? store.cartGrandTotal
-                          : (openTableOrder?.total ?? 0);
-                      if (_partFirstAmtCtrl.text.trim().isEmpty && due > 0) {
-                        _partFirstAmtCtrl.text = (due / 2).toStringAsFixed(0);
-                      }
-                    }),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _PaymentChip(
-                    label: 'Due',
-                    icon: Icons.schedule,
-                    selected: _paymentMethod == 'Due',
-                    onTap: () => setState(() => _paymentMethod = 'Due'),
-                  ),
-                ),
-              ],
-            ),
             if (_paymentMethod == 'Part' &&
                 (store.cartGrandTotal > 0 || openTableOrder != null)) ...[
               const SizedBox(height: 8),
@@ -3416,11 +3359,70 @@ class _CartSectionState extends State<CartSection> {
           ];
 
           final actionWidgets = <Widget>[
-          const SizedBox(height: 10),
+          if (canSettle) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'UPI',
+                    icon: Icons.qr_code_2,
+                    selected: _paymentMethod == 'UPI',
+                    onTap: () => setState(() => _paymentMethod = 'UPI'),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Cash',
+                    icon: Icons.payments_outlined,
+                    selected: _paymentMethod == 'Cash',
+                    onTap: () => setState(() => _paymentMethod = 'Cash'),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Card',
+                    icon: Icons.credit_card,
+                    selected: _paymentMethod == 'Card',
+                    onTap: () => setState(() => _paymentMethod = 'Card'),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Part',
+                    icon: Icons.call_split,
+                    selected: _paymentMethod == 'Part',
+                    onTap: () => setState(() {
+                      _paymentMethod = 'Part';
+                      final due = store.cartGrandTotal > 0
+                          ? store.cartGrandTotal
+                          : (openTableOrder?.total ?? 0);
+                      if (_partFirstAmtCtrl.text.trim().isEmpty && due > 0) {
+                        _partFirstAmtCtrl.text = (due / 2).toStringAsFixed(0);
+                      }
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Due',
+                    icon: Icons.schedule,
+                    selected: _paymentMethod == 'Due',
+                    onTap: () => setState(() => _paymentMethod = 'Due'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 6),
           Row(
             children: [
               SizedBox(
-                height: 46,
+                height: 42,
                 child: OutlinedButton.icon(
                   onPressed: store.cart.isEmpty
                       ? null
@@ -3442,7 +3444,7 @@ class _CartSectionState extends State<CartSection> {
               const SizedBox(width: 8),
               Expanded(
                 child: SizedBox(
-                  height: 46,
+                  height: 42,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: StitchColors.success,
@@ -3468,7 +3470,7 @@ class _CartSectionState extends State<CartSection> {
                                 ),
                               );
                           },
-                    icon: const Icon(Icons.soup_kitchen, size: 20),
+                    icon: const Icon(Icons.soup_kitchen, size: 19),
                     label: Text(
                       _isSendingKot
                           ? 'Sending...'
@@ -3484,11 +3486,11 @@ class _CartSectionState extends State<CartSection> {
           ),
 
           if (canSettle) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Row(
               children: [
                 SizedBox(
-                  height: 44,
+                  height: 42,
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -3801,7 +3803,7 @@ class _PaymentChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         onTap: onTap,
         child: Container(
-          height: 44,
+          height: 36,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
             border: Border.all(

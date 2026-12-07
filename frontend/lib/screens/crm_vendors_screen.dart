@@ -631,7 +631,6 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
     String? nameError;
     String? phoneError;
     String? partyError;
-    bool confirmOverlap = false;
 
     await showDialog(
       context: context,
@@ -704,10 +703,7 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
                               .toList(),
                           onChanged: (v) {
                             if (v != null) {
-                              setModalState(() {
-                                selectedTable = v;
-                                confirmOverlap = false;
-                              });
+                              setModalState(() => selectedTable = v);
                             }
                           },
                         ),
@@ -716,8 +712,7 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
                       Expanded(
                         child: TextField(
                           controller: slotCtrl,
-                          onChanged: (_) =>
-                              setModalState(() => confirmOverlap = false),
+                          onChanged: (_) => setModalState(() {}),
                           decoration: const InputDecoration(
                             labelText: 'Time Slot / Wait',
                             isDense: true,
@@ -787,10 +782,7 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
                     setModalState(() => partyError = 'Min 1');
                     return;
                   }
-                  if (conflict != null && !confirmOverlap) {
-                    setModalState(() => confirmOverlap = true);
-                    return;
-                  }
+                  final allowOverride = conflict != null;
                   final res = await store.addReservation(
                     guestName: cleanName,
                     phone: phoneCtrl.text,
@@ -798,14 +790,12 @@ class _CRMOpsScreenState extends State<CRMOpsScreen> {
                     tableNumber: selectedTable,
                     timeSlot: slotCtrl.text,
                     notes: notesCtrl.text,
-                    allowConflictOverride: confirmOverlap,
+                    allowConflictOverride: allowOverride,
                   );
                   if (ctx.mounted && res != null) Navigator.pop(ctx);
                 },
                 child: Text(
-                  conflict != null && confirmOverlap
-                      ? 'Book Anyway'
-                      : 'Save Booking',
+                  conflict != null ? 'Book Anyway' : 'Save Booking',
                 ),
               ),
             ],

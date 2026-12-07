@@ -1696,4 +1696,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.orders.length, equals(ordersBeforeEbill));
   });
+
+  testWidgets(
+      'Regression: Deleting ready order clears alert banner & 1366x768 keeps payment row above fold',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    // Waiter opens Table 8, Kitchen marks Preparing -> Ready, Admin deletes order
+    await store.loginWithPin('3333');
+    store.startNewCustomerOnTable('Table 8');
+    store.addToCart(store.allProducts.first);
+    final opened = await store.sendTableOrderToKitchen();
+    expect(opened, isNotNull);
+
+    await store.loginWithPin('5555');
+    final kotId = store.kots.first.id;
+    await store.advanceKOTStatus(kotId); // preparing
+    await store.advanceKOTStatus(kotId); // ready
+
+    await store.loginWithPin('3333');
+    expect(store.activeWaiterFoodAlerts.isNotEmpty, isTrue);
+
+    await store.loginWithPin('1111');
+    expect(await store.deleteOrder(opened!.id), isTrue);
+
+    await store.loginWithPin('3333');
+    expect(store.activeWaiterFoodAlerts, isEmpty);
+
+    // 1366x768 with Internet Fluctuation failover + 3 cart items keeps UPI/Cash/Card/Part/Due pinned visible
+    await store.loginWithPin('1111');
+    store.setSimulatedInternetDownForTesting(true);
+    for (int i = 0; i < 3; i++) {
+      store.addToCart(store.allProducts[i]);
+    }
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: const MaterialApp(home: Scaffold(body: POSScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    for (final mode in ['UPI', 'Cash', 'Card', 'Part', 'Due']) {
+      final f = find.text(mode);
+      expect(f, findsOneWidget);
+      expect(tester.getBottomRight(f).dy, lessThanOrEqualTo(768.0));
+    }
+    expect(
+      tester.getBottomRight(find.text('Pay & Print Bill')).dy,
+      lessThanOrEqualTo(768.0),
+    );
+    store.dispose();
+  });
 }

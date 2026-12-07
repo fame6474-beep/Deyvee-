@@ -3584,13 +3584,17 @@ class POSStore extends ChangeNotifier {
       await _restoreStockForLineItems(toRestore);
     }
 
-    // Clear linked KOTs so orphaned tickets cannot trigger a second stock restore
+    // Clear linked KOTs & any Food Preparing/Ready banner for this order
     final linkedKots = _kots.where((k) => k.orderId == orderId).toList();
     for (final lk in linkedKots) {
       _deletedKotIds.add(lk.id);
       if (isInitialized) await offlineSync.deleteKOT(lk.id);
     }
     _kots = _kots.where((k) => k.orderId != orderId).toList();
+    await _clearFoodAlertsForOrder(
+      tableNumber: current.tableNumber,
+      kotIds: linkedKots.map((k) => k.id),
+    );
 
     final returned = current.copyWith(
       status: 'returned',
@@ -4890,7 +4894,14 @@ class POSStore extends ChangeNotifier {
     _restoredQtyByOrderId.remove(orderId);
     _orders = _orders.where((o) => o.id != orderId).toList();
     final linkedKots = _kots.where((k) => k.orderId == orderId).toList();
+    for (final lk in linkedKots) {
+      _deletedKotIds.add(lk.id);
+    }
     _kots = _kots.where((k) => k.orderId != orderId).toList();
+    await _clearFoodAlertsForOrder(
+      tableNumber: target.tableNumber,
+      kotIds: linkedKots.map((k) => k.id),
+    );
     if (isInitialized) {
       await offlineSync.deleteOrder(orderId);
       for (final lk in linkedKots) {
@@ -4899,6 +4910,28 @@ class POSStore extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  Future<void> _clearFoodAlertsForOrder({
+    required String tableNumber,
+    required Iterable<String> kotIds,
+  }) async {
+    final ids = kotIds.where((id) => id.isNotEmpty).toSet();
+    final hasOtherOpenKots = _kots.any(
+      (k) =>
+          k.tableNumber == tableNumber &&
+          (k.status == KOTStatus.preparing || k.status == KOTStatus.ready),
+    );
+    final beforeLen = _notifications.length;
+    _notifications.removeWhere((n) {
+      if (n.type != 'kot_ready' && n.type != 'kot_preparing') return false;
+      if (ids.any((kid) => n.body.contains(kid))) return true;
+      if (n.tableNumber == tableNumber && !hasOtherOpenKots) return true;
+      return false;
+    });
+    if (_notifications.length != beforeLen && isInitialized) {
+      await offlineSync.replaceNotifications(_notifications);
+    }
   }
 
   Future<bool> deleteKOT(String kotId) async {
@@ -4928,6 +4961,10 @@ class POSStore extends ChangeNotifier {
     _deletedKotIds.add(kotId);
     _cancelledKotsCount += 1;
     _kots = _kots.where((k) => k.id != kotId).toList();
+    await _clearFoodAlertsForOrder(
+      tableNumber: target.tableNumber,
+      kotIds: [kotId],
+    );
     if (isInitialized) {
       await offlineSync.deleteKOT(kotId);
       await offlineSync.saveCancelledKotsCount(_cancelledKotsCount);
