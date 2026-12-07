@@ -427,8 +427,11 @@ class POSStore extends ChangeNotifier {
 
     for (final u in saved) {
       if (u.role.isHidden) continue;
-      final isLegacyDefault = _legacyDefaultSalts.contains(u.pinSalt);
-      if (isLegacyDefault && defaultsById.containsKey(u.id)) {
+      final isBrokenOrLegacyDefault = _legacyDefaultSalts.contains(u.pinSalt) ||
+          u.pinSalt.isEmpty ||
+          u.pinHash.isEmpty ||
+          u.username.isEmpty;
+      if (isBrokenOrLegacyDefault && defaultsById.containsKey(u.id)) {
         migratedAnyLegacyDefault = true;
         final replacement = defaultsById[u.id]!;
         final upgraded = AppUser(

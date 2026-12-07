@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../state/pos_store.dart';
@@ -16,12 +18,32 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _error;
+  Timer? _lockoutTicker;
 
   @override
   void dispose() {
+    _lockoutTicker?.cancel();
     _userIdController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  void _syncLockoutTicker(bool isLocked) {
+    if (isLocked && (_lockoutTicker == null || !_lockoutTicker!.isActive)) {
+      _lockoutTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        final locked = context.read<POSStore>().isLoginLocked;
+        setState(() {
+          if (!locked) {
+            _lockoutTicker?.cancel();
+            _error = null;
+          }
+        });
+      });
+    } else if (!isLocked && _lockoutTicker != null) {
+      _lockoutTicker?.cancel();
+      _lockoutTicker = null;
+    }
   }
 
   Future<void> _submit() async {
@@ -30,20 +52,28 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
       _submitting = true;
     });
-    final err = await context.read<POSStore>().loginWithCredentials(
-          userId: _userIdController.text.trim(),
-          password: _passwordController.text,
-        );
+    final store = context.read<POSStore>();
+    final err = await store.loginWithCredentials(
+      userId: _userIdController.text.trim(),
+      password: _passwordController.text,
+    );
     if (!mounted) return;
     setState(() {
       _submitting = false;
       _error = err;
     });
+    _syncLockoutTicker(store.isLoginLocked);
   }
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
+    final locked = store.isLoginLocked;
+    if (locked && (_lockoutTicker == null || !_lockoutTicker!.isActive)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncLockoutTicker(true);
+      });
+    }
 
     return Scaffold(
       backgroundColor: StitchColors.background,

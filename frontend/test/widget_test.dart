@@ -1885,6 +1885,19 @@ void main() {
 
     expect(store.currentUser?.username, equals('waiter2'));
     expect(store.currentUser?.role, equals(UserRole.waiter));
+
+    // Also verify redacted/blank-hash remote staff snapshots auto-heal default admin credentials
+    await store.logout();
+    final snapshot = store.exportSharedSnapshot();
+    snapshot['staff'] = [
+      {'id': 'u1', 'name': 'Owner / Admin', 'email': 'admin@deyveehotel.in', 'role': 'admin'},
+    ];
+    await store.applySharedSnapshot(snapshot, revision: 99);
+    expect(
+      await store.loginWithCredentials(userId: 'admin', password: 'Admin@123'),
+      isNull,
+    );
+    expect(store.currentUser?.username, equals('admin'));
     store.dispose();
   });
 }
