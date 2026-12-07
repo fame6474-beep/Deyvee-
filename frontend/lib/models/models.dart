@@ -106,6 +106,7 @@ class AppUser {
   final UserRole role;
   final String pinSalt;
   final String pinHash;
+  final List<String> allowedAreas; // Empty = all zones allowed
 
   const AppUser({
     required this.id,
@@ -114,6 +115,7 @@ class AppUser {
     required this.role,
     this.pinSalt = '',
     this.pinHash = '',
+    this.allowedAreas = const [],
   });
 
   factory AppUser.withPin({
@@ -123,6 +125,7 @@ class AppUser {
     required UserRole role,
     required String pin,
     String? salt,
+    List<String> allowedAreas = const [],
   }) {
     final s = (salt != null && salt.isNotEmpty)
         ? salt
@@ -134,7 +137,13 @@ class AppUser {
       role: role,
       pinSalt: s,
       pinHash: CredentialSecurity.hashSecret(pin, s),
+      allowedAreas: List<String>.unmodifiable(allowedAreas),
     );
+  }
+
+  bool canAccessArea(String area) {
+    if (allowedAreas.isEmpty || area.trim().isEmpty) return true;
+    return allowedAreas.any((a) => a.toLowerCase() == area.trim().toLowerCase());
   }
 
   bool verifyPin(String candidatePin) {
@@ -152,6 +161,7 @@ class AppUser {
         'role': role.name,
         'pinSalt': pinSalt,
         'pinHash': pinHash,
+        if (allowedAreas.isNotEmpty) 'allowedAreas': allowedAreas,
       };
 
   /// Serializes non-sensitive user profile without credential fields.
@@ -160,6 +170,7 @@ class AppUser {
         'name': name,
         'email': email,
         'role': role.name,
+        if (allowedAreas.isNotEmpty) 'allowedAreas': allowedAreas,
       };
 
   factory AppUser.fromMap(Map<String, dynamic> map) {
@@ -170,6 +181,10 @@ class AppUser {
       (r) => r.name == map['role'],
       orElse: () => UserRole.waiter,
     );
+    final areas = (map['allowedAreas'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
     final salt = map['pinSalt']?.toString() ?? '';
     final hash = map['pinHash']?.toString() ?? '';
     if (salt.isNotEmpty && hash.isNotEmpty) {
@@ -180,6 +195,7 @@ class AppUser {
         role: role,
         pinSalt: salt,
         pinHash: hash,
+        allowedAreas: areas,
       );
     }
     final legacyPin = map['pin']?.toString().trim() ?? '';
@@ -190,6 +206,7 @@ class AppUser {
         email: email,
         role: role,
         pin: legacyPin,
+        allowedAreas: areas,
       );
     }
     return AppUser(
@@ -197,6 +214,7 @@ class AppUser {
       name: name,
       email: email,
       role: role,
+      allowedAreas: areas,
     );
   }
 }
@@ -265,6 +283,8 @@ class Product {
   final int deductionPerUnit;
   final int totalSoldUnits;
   final String? imageUrl;
+  final String shortCode;
+  final bool isFavorite;
   final List<ProductVariant> variants;
   final List<ProductAddon> addons;
   final List<RecipeIngredientUsage> recipe;
@@ -283,6 +303,8 @@ class Product {
     this.deductionPerUnit = 1,
     this.totalSoldUnits = 0,
     this.imageUrl,
+    this.shortCode = '',
+    this.isFavorite = false,
     this.variants = const [],
     this.addons = const [],
     this.recipe = const [],
@@ -308,6 +330,8 @@ class Product {
     int? totalSoldUnits,
     String? imageUrl,
     bool clearImageUrl = false,
+    String? shortCode,
+    bool? isFavorite,
     List<ProductVariant>? variants,
     List<ProductAddon>? addons,
     List<RecipeIngredientUsage>? recipe,
@@ -326,6 +350,8 @@ class Product {
       deductionPerUnit: deductionPerUnit ?? this.deductionPerUnit,
       totalSoldUnits: totalSoldUnits ?? this.totalSoldUnits,
       imageUrl: clearImageUrl ? null : (imageUrl ?? this.imageUrl),
+      shortCode: shortCode ?? this.shortCode,
+      isFavorite: isFavorite ?? this.isFavorite,
       variants: variants ?? this.variants,
       addons: addons ?? this.addons,
       recipe: recipe ?? this.recipe,
@@ -346,6 +372,8 @@ class Product {
         'deductionPerUnit': deductionPerUnit,
         'totalSoldUnits': totalSoldUnits,
         if (imageUrl != null && imageUrl!.isNotEmpty) 'imageUrl': imageUrl,
+        if (shortCode.isNotEmpty) 'shortCode': shortCode,
+        'isFavorite': isFavorite,
         'variants': variants.map((v) => v.toMap()).toList(),
         'addons': addons.map((a) => a.toMap()).toList(),
         'recipe': recipe.map((r) => r.toMap()).toList(),
@@ -366,6 +394,8 @@ class Product {
       deductionPerUnit: (map['deductionPerUnit'] as num?)?.toInt() ?? 1,
       totalSoldUnits: (map['totalSoldUnits'] as num?)?.toInt() ?? 0,
       imageUrl: map['imageUrl']?.toString(),
+      shortCode: map['shortCode']?.toString() ?? '',
+      isFavorite: map['isFavorite'] ?? false,
       variants: (map['variants'] as List<dynamic>? ?? [])
           .map((e) => ProductVariant.fromMap(Map<String, dynamic>.from(e)))
           .toList(),
@@ -509,8 +539,9 @@ class KOTTicket {
   final String orderId;
   final String tableNumber;
   final String destination; // 'KITCHEN'
+  final String waiterId;
   final String waiterName;
-  final String orderSource; // 'Dine-In' | 'Takeaway' | 'QR Self-Order'
+  final String orderSource; // 'Dine-In' | 'Delivery' | 'Pick Up' | 'Advance Order' | 'QR Self-Order'
   final List<KOTItem> items;
   KOTStatus status;
   final DateTime createdAt;
@@ -520,6 +551,7 @@ class KOTTicket {
     required this.orderId,
     required this.tableNumber,
     this.destination = 'KITCHEN',
+    this.waiterId = '',
     this.waiterName = 'Staff',
     this.orderSource = 'Dine-In',
     required this.items,
@@ -529,6 +561,8 @@ class KOTTicket {
 
   KOTTicket copyWith({
     String? tableNumber,
+    String? waiterId,
+    String? waiterName,
     KOTStatus? status,
   }) {
     return KOTTicket(
@@ -536,7 +570,8 @@ class KOTTicket {
       orderId: orderId,
       tableNumber: tableNumber ?? this.tableNumber,
       destination: destination,
-      waiterName: waiterName,
+      waiterId: waiterId ?? this.waiterId,
+      waiterName: waiterName ?? this.waiterName,
       orderSource: orderSource,
       items: items,
       status: status ?? this.status,
@@ -549,6 +584,7 @@ class KOTTicket {
         'orderId': orderId,
         'tableNumber': tableNumber,
         'destination': destination,
+        if (waiterId.isNotEmpty) 'waiterId': waiterId,
         'waiterName': waiterName,
         'orderSource': orderSource,
         'items': items.map((e) => e.toMap()).toList(),
@@ -561,6 +597,7 @@ class KOTTicket {
         orderId: map['orderId'] ?? '',
         tableNumber: map['tableNumber'] ?? 'Table 1',
         destination: 'KITCHEN',
+        waiterId: map['waiterId']?.toString() ?? '',
         waiterName: map['waiterName'] ?? 'Staff',
         orderSource: map['orderSource'] ?? 'Dine-In',
         items: (map['items'] as List<dynamic>? ?? [])
@@ -574,27 +611,112 @@ class KOTTicket {
       );
 }
 
+class HeldOrder {
+  final String id;
+  final String tableNumber;
+  final String orderType;
+  final int paxCount;
+  final String customerName;
+  final String customerPhone;
+  final String waiterId;
+  final String waiterName;
+  final String note;
+  final List<Map<String, dynamic>> items;
+  final DateTime heldAt;
+
+  HeldOrder({
+    required this.id,
+    required this.tableNumber,
+    this.orderType = 'Dine In',
+    this.paxCount = 2,
+    this.customerName = '',
+    this.customerPhone = '',
+    this.waiterId = '',
+    this.waiterName = 'Staff',
+    this.note = '',
+    required this.items,
+    required this.heldAt,
+  });
+
+  double get estimatedTotal => items.fold<double>(
+        0.0,
+        (s, e) =>
+            s +
+            ((e['price'] as num?)?.toDouble() ?? 0.0) *
+                ((e['quantity'] as num?)?.toInt() ?? 1),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'tableNumber': tableNumber,
+        'orderType': orderType,
+        'paxCount': paxCount,
+        'customerName': customerName,
+        'customerPhone': customerPhone,
+        'waiterId': waiterId,
+        'waiterName': waiterName,
+        'note': note,
+        'items': items,
+        'heldAt': heldAt.toIso8601String(),
+      };
+
+  factory HeldOrder.fromMap(Map<String, dynamic> map) => HeldOrder(
+        id: map['id']?.toString() ?? '',
+        tableNumber: map['tableNumber']?.toString() ?? 'Table 1',
+        orderType: map['orderType']?.toString() ?? 'Dine In',
+        paxCount: (map['paxCount'] as num?)?.toInt() ?? 2,
+        customerName: map['customerName']?.toString() ?? '',
+        customerPhone: map['customerPhone']?.toString() ?? '',
+        waiterId: map['waiterId']?.toString() ?? '',
+        waiterName: map['waiterName']?.toString() ?? 'Staff',
+        note: map['note']?.toString() ?? '',
+        items: (map['items'] as List<dynamic>? ?? [])
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList(),
+        heldAt: DateTime.tryParse(map['heldAt']?.toString() ?? '') ??
+            DateTime.now(),
+      );
+}
+
 class BillOrder {
   final String id;
   final String section; // 'restaurant'
   final String tableNumber;
+  final String orderType; // 'Dine In' | 'Delivery' | 'Pick Up' | 'Advance Order'
+  final int paxCount;
   final List<Map<String, dynamic>> items;
   final double subtotal;
   final double discountAmount;
   final String discountLabel;
+  final String discountReason;
+  final String discountScope; // 'All' | <category> | 'BOGO'
   final double cgst;
   final double sgst;
   final double serviceCharge;
   final double total;
-  final String paymentMethod; // 'Open' | 'Cash' | 'UPI' | 'Card' | 'Split'
+  final String paymentMethod; // 'Open' | 'Cash' | 'UPI' | 'Card' | 'Part' | 'Split' | 'Due' | 'Complimentary'
   final String splitSummary;
+  final Map<String, double> paymentBreakdown;
+  final double dueAmount;
   final String cashierName;
+  final String waiterId;
   final String waiterName;
   final String customerName;
   final String customerPhone;
+  final String deliveryAddress;
+  final String deliveryRider;
+  final int prepMinutes;
+  final DateTime? scheduledFor;
+  final double advancePaidAmount;
   final int loyaltyPointsRedeemed;
   final int loyaltyPointsEarned;
-  final String status; // 'open' | 'paid'
+  final bool isBillPrinted;
+  final int billPrintCount;
+  final bool isModified;
+  final bool isComplimentary;
+  final String returnReason;
+  final double refundAmount;
+  final String status; // 'open' | 'paid' | 'due' | 'returned'
   final DateTime createdAt;
   final DateTime? settledAt;
   bool syncedToFirebase;
@@ -603,22 +725,40 @@ class BillOrder {
     required this.id,
     this.section = 'restaurant',
     required this.tableNumber,
+    this.orderType = 'Dine In',
+    this.paxCount = 2,
     required this.items,
     required this.subtotal,
     this.discountAmount = 0.0,
     this.discountLabel = '',
+    this.discountReason = '',
+    this.discountScope = 'All',
     required this.cgst,
     required this.sgst,
     required this.serviceCharge,
     required this.total,
     required this.paymentMethod,
     this.splitSummary = 'Full Bill',
+    this.paymentBreakdown = const {},
+    this.dueAmount = 0.0,
     required this.cashierName,
+    this.waiterId = '',
     this.waiterName = 'Waiter',
     this.customerName = '',
     this.customerPhone = '',
+    this.deliveryAddress = '',
+    this.deliveryRider = '',
+    this.prepMinutes = 0,
+    this.scheduledFor,
+    this.advancePaidAmount = 0.0,
     this.loyaltyPointsRedeemed = 0,
     this.loyaltyPointsEarned = 0,
+    this.isBillPrinted = false,
+    this.billPrintCount = 0,
+    this.isModified = false,
+    this.isComplimentary = false,
+    this.returnReason = '',
+    this.refundAmount = 0.0,
     this.status = 'paid',
     required this.createdAt,
     this.settledAt,
@@ -626,25 +766,46 @@ class BillOrder {
   });
 
   bool get isOpen => status == 'open';
+  bool get isDue => status == 'due' || dueAmount > 0.01;
+  bool get isReturned => status == 'returned';
+  bool get isPaid => status == 'paid';
 
   BillOrder copyWith({
     String? tableNumber,
+    String? orderType,
+    int? paxCount,
     List<Map<String, dynamic>>? items,
     double? subtotal,
     double? discountAmount,
     String? discountLabel,
+    String? discountReason,
+    String? discountScope,
     double? cgst,
     double? sgst,
     double? serviceCharge,
     double? total,
     String? paymentMethod,
     String? splitSummary,
+    Map<String, double>? paymentBreakdown,
+    double? dueAmount,
     String? cashierName,
+    String? waiterId,
     String? waiterName,
     String? customerName,
     String? customerPhone,
+    String? deliveryAddress,
+    String? deliveryRider,
+    int? prepMinutes,
+    DateTime? scheduledFor,
+    double? advancePaidAmount,
     int? loyaltyPointsRedeemed,
     int? loyaltyPointsEarned,
+    bool? isBillPrinted,
+    int? billPrintCount,
+    bool? isModified,
+    bool? isComplimentary,
+    String? returnReason,
+    double? refundAmount,
     String? status,
     DateTime? settledAt,
     bool? syncedToFirebase,
@@ -653,23 +814,41 @@ class BillOrder {
       id: id,
       section: section,
       tableNumber: tableNumber ?? this.tableNumber,
+      orderType: orderType ?? this.orderType,
+      paxCount: paxCount ?? this.paxCount,
       items: items ?? this.items,
       subtotal: subtotal ?? this.subtotal,
       discountAmount: discountAmount ?? this.discountAmount,
       discountLabel: discountLabel ?? this.discountLabel,
+      discountReason: discountReason ?? this.discountReason,
+      discountScope: discountScope ?? this.discountScope,
       cgst: cgst ?? this.cgst,
       sgst: sgst ?? this.sgst,
       serviceCharge: serviceCharge ?? this.serviceCharge,
       total: total ?? this.total,
       paymentMethod: paymentMethod ?? this.paymentMethod,
       splitSummary: splitSummary ?? this.splitSummary,
+      paymentBreakdown: paymentBreakdown ?? this.paymentBreakdown,
+      dueAmount: dueAmount ?? this.dueAmount,
       cashierName: cashierName ?? this.cashierName,
+      waiterId: waiterId ?? this.waiterId,
       waiterName: waiterName ?? this.waiterName,
       customerName: customerName ?? this.customerName,
       customerPhone: customerPhone ?? this.customerPhone,
+      deliveryAddress: deliveryAddress ?? this.deliveryAddress,
+      deliveryRider: deliveryRider ?? this.deliveryRider,
+      prepMinutes: prepMinutes ?? this.prepMinutes,
+      scheduledFor: scheduledFor ?? this.scheduledFor,
+      advancePaidAmount: advancePaidAmount ?? this.advancePaidAmount,
       loyaltyPointsRedeemed:
           loyaltyPointsRedeemed ?? this.loyaltyPointsRedeemed,
       loyaltyPointsEarned: loyaltyPointsEarned ?? this.loyaltyPointsEarned,
+      isBillPrinted: isBillPrinted ?? this.isBillPrinted,
+      billPrintCount: billPrintCount ?? this.billPrintCount,
+      isModified: isModified ?? this.isModified,
+      isComplimentary: isComplimentary ?? this.isComplimentary,
+      returnReason: returnReason ?? this.returnReason,
+      refundAmount: refundAmount ?? this.refundAmount,
       status: status ?? this.status,
       createdAt: createdAt,
       settledAt: settledAt ?? this.settledAt,
@@ -681,58 +860,106 @@ class BillOrder {
         'id': id,
         'section': section,
         'tableNumber': tableNumber,
+        'orderType': orderType,
+        'paxCount': paxCount,
         'items': items,
         'subtotal': subtotal,
         'discountAmount': discountAmount,
         'discountLabel': discountLabel,
+        if (discountReason.isNotEmpty) 'discountReason': discountReason,
+        'discountScope': discountScope,
         'cgst': cgst,
         'sgst': sgst,
         'serviceCharge': serviceCharge,
         'total': total,
         'paymentMethod': paymentMethod,
         'splitSummary': splitSummary,
+        if (paymentBreakdown.isNotEmpty) 'paymentBreakdown': paymentBreakdown,
+        if (dueAmount > 0) 'dueAmount': dueAmount,
         'cashierName': cashierName,
+        if (waiterId.isNotEmpty) 'waiterId': waiterId,
         'waiterName': waiterName,
         'customerName': customerName,
         'customerPhone': customerPhone,
+        if (deliveryAddress.isNotEmpty) 'deliveryAddress': deliveryAddress,
+        if (deliveryRider.isNotEmpty) 'deliveryRider': deliveryRider,
+        if (prepMinutes > 0) 'prepMinutes': prepMinutes,
+        if (scheduledFor != null)
+          'scheduledFor': scheduledFor!.toIso8601String(),
+        if (advancePaidAmount > 0) 'advancePaidAmount': advancePaidAmount,
         'loyaltyPointsRedeemed': loyaltyPointsRedeemed,
         'loyaltyPointsEarned': loyaltyPointsEarned,
+        'isBillPrinted': isBillPrinted,
+        'billPrintCount': billPrintCount,
+        'isModified': isModified,
+        'isComplimentary': isComplimentary,
+        if (returnReason.isNotEmpty) 'returnReason': returnReason,
+        if (refundAmount > 0) 'refundAmount': refundAmount,
         'status': status,
         'createdAt': createdAt.toIso8601String(),
         if (settledAt != null) 'settledAt': settledAt!.toIso8601String(),
         'syncedToFirebase': syncedToFirebase,
       };
 
-  factory BillOrder.fromMap(Map<String, dynamic> map) => BillOrder(
-        id: map['id'] ?? '',
-        section: 'restaurant',
-        tableNumber: map['tableNumber'] ?? 'Table 1',
-        items: (map['items'] as List<dynamic>? ?? [])
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList(),
-        subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0.0,
-        discountAmount: (map['discountAmount'] as num?)?.toDouble() ?? 0.0,
-        discountLabel: map['discountLabel']?.toString() ?? '',
-        cgst: (map['cgst'] as num?)?.toDouble() ?? 0.0,
-        sgst: (map['sgst'] as num?)?.toDouble() ?? 0.0,
-        serviceCharge: (map['serviceCharge'] as num?)?.toDouble() ?? 0.0,
-        total: (map['total'] as num?)?.toDouble() ?? 0.0,
-        paymentMethod: map['paymentMethod'] ?? 'Cash',
-        splitSummary: map['splitSummary'] ?? 'Full Bill',
-        cashierName: map['cashierName'] ?? 'Staff',
-        waiterName: map['waiterName'] ?? map['cashierName'] ?? 'Waiter',
-        customerName: map['customerName']?.toString() ?? '',
-        customerPhone: map['customerPhone']?.toString() ?? '',
-        loyaltyPointsRedeemed:
-            (map['loyaltyPointsRedeemed'] as num?)?.toInt() ?? 0,
-        loyaltyPointsEarned: (map['loyaltyPointsEarned'] as num?)?.toInt() ?? 0,
-        status: map['status'] ?? 'paid',
-        createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
-        settledAt: map['settledAt'] != null
-            ? DateTime.tryParse(map['settledAt'])
-            : null,
-        syncedToFirebase: map['syncedToFirebase'] ?? false,
-      );
+  factory BillOrder.fromMap(Map<String, dynamic> map) {
+    final rawBreakdown = map['paymentBreakdown'];
+    final breakdown = <String, double>{};
+    if (rawBreakdown is Map) {
+      rawBreakdown.forEach((k, v) {
+        breakdown[k.toString()] = (v as num?)?.toDouble() ?? 0.0;
+      });
+    }
+    return BillOrder(
+      id: map['id'] ?? '',
+      section: 'restaurant',
+      tableNumber: map['tableNumber'] ?? 'Table 1',
+      orderType: map['orderType']?.toString() ?? 'Dine In',
+      paxCount: (map['paxCount'] as num?)?.toInt() ?? 2,
+      items: (map['items'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList(),
+      subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0.0,
+      discountAmount: (map['discountAmount'] as num?)?.toDouble() ?? 0.0,
+      discountLabel: map['discountLabel']?.toString() ?? '',
+      discountReason: map['discountReason']?.toString() ?? '',
+      discountScope: map['discountScope']?.toString() ?? 'All',
+      cgst: (map['cgst'] as num?)?.toDouble() ?? 0.0,
+      sgst: (map['sgst'] as num?)?.toDouble() ?? 0.0,
+      serviceCharge: (map['serviceCharge'] as num?)?.toDouble() ?? 0.0,
+      total: (map['total'] as num?)?.toDouble() ?? 0.0,
+      paymentMethod: map['paymentMethod'] ?? 'Cash',
+      splitSummary: map['splitSummary'] ?? 'Full Bill',
+      paymentBreakdown: breakdown,
+      dueAmount: (map['dueAmount'] as num?)?.toDouble() ?? 0.0,
+      cashierName: map['cashierName'] ?? 'Staff',
+      waiterId: map['waiterId']?.toString() ?? '',
+      waiterName: map['waiterName'] ?? map['cashierName'] ?? 'Waiter',
+      customerName: map['customerName']?.toString() ?? '',
+      customerPhone: map['customerPhone']?.toString() ?? '',
+      deliveryAddress: map['deliveryAddress']?.toString() ?? '',
+      deliveryRider: map['deliveryRider']?.toString() ?? '',
+      prepMinutes: (map['prepMinutes'] as num?)?.toInt() ?? 0,
+      scheduledFor: map['scheduledFor'] != null
+          ? DateTime.tryParse(map['scheduledFor'].toString())
+          : null,
+      advancePaidAmount: (map['advancePaidAmount'] as num?)?.toDouble() ?? 0.0,
+      loyaltyPointsRedeemed:
+          (map['loyaltyPointsRedeemed'] as num?)?.toInt() ?? 0,
+      loyaltyPointsEarned: (map['loyaltyPointsEarned'] as num?)?.toInt() ?? 0,
+      isBillPrinted: map['isBillPrinted'] ?? false,
+      billPrintCount: (map['billPrintCount'] as num?)?.toInt() ?? 0,
+      isModified: map['isModified'] ?? false,
+      isComplimentary: map['isComplimentary'] ?? false,
+      returnReason: map['returnReason']?.toString() ?? '',
+      refundAmount: (map['refundAmount'] as num?)?.toDouble() ?? 0.0,
+      status: map['status'] ?? 'paid',
+      createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
+      settledAt: map['settledAt'] != null
+          ? DateTime.tryParse(map['settledAt'])
+          : null,
+      syncedToFirebase: map['syncedToFirebase'] ?? false,
+    );
+  }
 }
 
 class RawIngredient {
@@ -1123,7 +1350,9 @@ class AppNotification {
   final String id;
   final String title;
   final String body;
-  final String type; // 'low_stock' | 'ai_reorder' | 'kot' | 'sync' | 'qr_order'
+  final String type; // 'low_stock' | 'ai_reorder' | 'kot' | 'kot_preparing' | 'kot_ready' | 'sync' | 'qr_order'
+  final String targetUserId; // Non-empty = targeted to specific waiter/staff member
+  final String tableNumber;
   final DateTime createdAt;
   bool isRead;
 
@@ -1132,15 +1361,32 @@ class AppNotification {
     required this.title,
     required this.body,
     required this.type,
+    this.targetUserId = '',
+    this.tableNumber = '',
     required this.createdAt,
     this.isRead = false,
   });
+
+  bool isVisibleTo(AppUser? user) {
+    if (user == null) return false;
+    if (user.role == UserRole.admin ||
+        user.role == UserRole.superAdmin ||
+        user.role == UserRole.billing) {
+      return true;
+    }
+    if (targetUserId.isNotEmpty) {
+      return targetUserId == user.id;
+    }
+    return true;
+  }
 
   Map<String, dynamic> toMap() => {
         'id': id,
         'title': title,
         'body': body,
         'type': type,
+        if (targetUserId.isNotEmpty) 'targetUserId': targetUserId,
+        if (tableNumber.isNotEmpty) 'tableNumber': tableNumber,
         'createdAt': createdAt.toIso8601String(),
         'isRead': isRead,
       };
@@ -1150,6 +1396,8 @@ class AppNotification {
         title: map['title'] ?? '',
         body: map['body'] ?? '',
         type: map['type'] ?? 'low_stock',
+        targetUserId: map['targetUserId']?.toString() ?? '',
+        tableNumber: map['tableNumber']?.toString() ?? '',
         createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
         isRead: map['isRead'] ?? false,
       );
@@ -1388,6 +1636,20 @@ class DetailedAnalyticsReport {
   final double averageOrderValue;
   final double dineInRevenue;
   final double takeawayRevenue;
+  final double deliveryRevenue;
+  final double pickupRevenue;
+  final double advanceRevenue;
+  final double qrRevenue;
+  final double duePendingTotal;
+  final int dueOrdersCount;
+  final double returnsTotal;
+  final int returnedOrdersCount;
+  final double complimentaryTotal;
+  final int complimentaryOrdersCount;
+  final int reprintedBillsCount;
+  final int modifiedBillsCount;
+  final int cancelledKotsCount;
+  final int avgTurnaroundMinutes;
   final double vegRevenue;
   final double nonVegRevenue;
   final double upiTotal;
@@ -1416,6 +1678,20 @@ class DetailedAnalyticsReport {
     required this.averageOrderValue,
     required this.dineInRevenue,
     required this.takeawayRevenue,
+    this.deliveryRevenue = 0.0,
+    this.pickupRevenue = 0.0,
+    this.advanceRevenue = 0.0,
+    this.qrRevenue = 0.0,
+    this.duePendingTotal = 0.0,
+    this.dueOrdersCount = 0,
+    this.returnsTotal = 0.0,
+    this.returnedOrdersCount = 0,
+    this.complimentaryTotal = 0.0,
+    this.complimentaryOrdersCount = 0,
+    this.reprintedBillsCount = 0,
+    this.modifiedBillsCount = 0,
+    this.cancelledKotsCount = 0,
+    this.avgTurnaroundMinutes = 0,
     required this.vegRevenue,
     required this.nonVegRevenue,
     required this.upiTotal,

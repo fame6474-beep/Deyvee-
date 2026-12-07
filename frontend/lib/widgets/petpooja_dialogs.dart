@@ -322,8 +322,11 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
   late TextEditingController _discountCtrl;
   late TextEditingController _couponCtrl;
   late TextEditingController _redeemCtrl;
+  late TextEditingController _reasonCtrl;
 
   String _discountType = 'none';
+  String _discountScope = 'All';
+  bool _isBogo = false;
   CustomerProfile? _matchedCustomer;
   String? _couponError;
   String? _discountError;
@@ -336,11 +339,14 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
     _phoneCtrl = TextEditingController(text: store.customerPhone);
     _nameCtrl = TextEditingController(text: store.customerName);
     _discountType = store.discountType;
+    _discountScope = store.discountScope;
+    _isBogo = store.isBogoActive;
     _discountCtrl = TextEditingController(
       text: store.discountInput > 0
           ? store.discountInput.toStringAsFixed(0)
           : '',
     );
+    _reasonCtrl = TextEditingController(text: store.discountReason);
     _couponCtrl = TextEditingController(text: store.appliedCouponCode ?? '');
     _redeemCtrl = TextEditingController(
       text: store.loyaltyPointsToRedeem > 0
@@ -357,6 +363,7 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
     _discountCtrl.dispose();
     _couponCtrl.dispose();
     _redeemCtrl.dispose();
+    _reasonCtrl.dispose();
     super.dispose();
   }
 
@@ -571,6 +578,65 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                   ),
                 ],
               ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: [
+                        'All',
+                        ...store.currentCategories
+                            .where((c) => c != 'All' && c != 'Favorites')
+                      ].contains(_discountScope)
+                          ? _discountScope
+                          : 'All',
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Discount Scope',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        'All',
+                        ...store.currentCategories
+                            .where((c) => c != 'All' && c != 'Favorites')
+                      ]
+                          .map((s) => DropdownMenuItem(
+                              value: s,
+                              child: Text(
+                                s == 'All' ? 'Whole Bill (All Items)' : s,
+                                overflow: TextOverflow.ellipsis,
+                              )))
+                          .toList(),
+                      onChanged: (v) =>
+                          setState(() => _discountScope = v ?? 'All'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _reasonCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Discount Reason',
+                        hintText: 'e.g. Staff, Loyalty, Festival',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                value: _isBogo,
+                onChanged: (v) => setState(() => _isBogo = v ?? false),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text(
+                  'Apply BOGO Offer (Buy 1 Get 1 Free on Pairs)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
               ],
             ],
           ),
@@ -580,7 +646,8 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
         TextButton(
           onPressed: () {
             if (canApplyOffers) {
-              store.setDiscount(type: 'none', value: 0);
+              store.setDiscount(
+                  type: 'none', value: 0, reason: '', scope: 'All', bogo: false);
             }
             store.setCustomerForOrder(name: '', phone: '', redeemPoints: 0);
             Navigator.pop(context);
@@ -603,6 +670,14 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                       'Invalid coupon or min order amount not met');
                   return;
                 }
+                store.setDiscount(
+                  type: 'coupon',
+                  value: store.discountInput,
+                  couponCode: store.appliedCouponCode,
+                  reason: _reasonCtrl.text.trim(),
+                  scope: _discountScope,
+                  bogo: _isBogo,
+                );
               } else if (_discountType == 'percent' ||
                   _discountType == 'flat') {
                 final parsed = double.tryParse(_discountCtrl.text.trim());
@@ -622,9 +697,21 @@ class _CustomerAndDiscountDialogState extends State<CustomerAndDiscountDialog> {
                       : 'Cannot exceed cart subtotal (₹${store.cartSubtotal.toStringAsFixed(0)})');
                   return;
                 }
-                store.setDiscount(type: _discountType, value: parsed);
+                store.setDiscount(
+                  type: _discountType,
+                  value: parsed,
+                  reason: _reasonCtrl.text.trim(),
+                  scope: _discountScope,
+                  bogo: _isBogo,
+                );
               } else {
-                store.setDiscount(type: 'none', value: 0);
+                store.setDiscount(
+                  type: 'none',
+                  value: 0,
+                  reason: _reasonCtrl.text.trim(),
+                  scope: _discountScope,
+                  bogo: _isBogo,
+                );
               }
             }
 

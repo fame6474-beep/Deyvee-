@@ -18,6 +18,7 @@ class POSScreen extends StatefulWidget {
 class _POSScreenState extends State<POSScreen> {
   late bool _showTableFirst;
   String _tableFilter = 'All'; // 'All' | 'Occupied' | 'Available'
+  String _zoneFilter = 'All';
 
   @override
   void initState() {
@@ -28,15 +29,40 @@ class _POSScreenState extends State<POSScreen> {
 
   Future<void> _onWaiterTableSelected(
       BuildContext context, POSStore store, String table) async {
+    if (!store.canCurrentUserAccessTable(table)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: StitchColors.error,
+          content: Text(
+              'Access restricted for zone "${store.areaForTable(table)}".'),
+        ),
+      );
+      return;
+    }
+    if (store.isTableLockedByAnotherWaiter(table)) {
+      final owner = store.waiterOwnerNameForTable(table) ?? 'another waiter';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: StitchColors.error,
+          content: Text(
+              '$table is serving $owner\'s customer until that bill is paid.'),
+        ),
+      );
+      return;
+    }
+
     final openOrder = store.openOrderForTable(table);
     if (openOrder == null) {
+      store.dismissPaidTableState(table);
       store.startNewCustomerOnTable(table);
       setState(() => _showTableFirst = false);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
-            content: Text('$table selected — tap dishes to build order'),
+            content: Text('$table selected — tap dishes or type Short Code'),
           ),
         );
       }
@@ -247,18 +273,92 @@ class _POSScreenState extends State<POSScreen> {
     );
   }
 
+  ({Color bg, Color border, Color text, String label, IconData icon})
+      _tableStateVisual(POSStore store, String table) {
+    final openOrder = store.openOrderForTable(table);
+    final elapsedMins = openOrder != null
+        ? DateTime.now().difference(openOrder.createdAt).inMinutes
+        : 0;
+    switch (store.tableStatus(table)) {
+      case TableVisualStatus.runningKot:
+        return (
+          bg: StitchColors.warningBg,
+          border: StitchColors.warning,
+          text: StitchColors.warningText,
+          label: 'Running KOT · ${elapsedMins}m',
+          icon: Icons.soup_kitchen,
+        );
+      case TableVisualStatus.running:
+        return (
+          bg: StitchColors.primaryContainer,
+          border: StitchColors.primary,
+          text: StitchColors.primaryDark,
+          label: 'Running · ${elapsedMins}m',
+          icon: Icons.people,
+        );
+      case TableVisualStatus.printed:
+        return (
+          bg: StitchColors.successBg,
+          border: StitchColors.success,
+          text: StitchColors.successText,
+          label: 'Bill Printed · ${elapsedMins}m',
+          icon: Icons.receipt_long,
+        );
+      case TableVisualStatus.paid:
+        return (
+          bg: const Color(0xFFFFEDD5),
+          border: const Color(0xFFEA580C),
+          text: const Color(0xFF9A3412),
+          label: 'Paid · Tap for New',
+          icon: Icons.verified,
+        );
+      case TableVisualStatus.blank:
+        return (
+          bg: StitchColors.surfaceWhite,
+          border: StitchColors.outlineVariant,
+          text: StitchColors.successText,
+          label: 'Blank · Tap to Start',
+          icon: Icons.table_restaurant,
+        );
+    }
+  }
+
+  Widget _legendDot(Color bg, Color border, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: border, width: 1.5),
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: StitchColors.textMuted,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTableBoardView(BuildContext context, POSStore store) {
     final extraOpenTables = store.openOrders
         .map((o) => o.tableNumber)
         .where((t) => !store.restaurantTables.contains(t));
     final allTables = [...store.restaurantTables, ...extraOpenTables];
-
-    final displayed = allTables.where((t) {
-      final isOccupied = store.openOrderForTable(t) != null;
-      if (_tableFilter == 'Occupied') return isOccupied;
-      if (_tableFilter == 'Available') return !isOccupied;
-      return true;
-    }).toList();
+    final zones = ['All', ...store.tableZones];
+    final activeZones = _zoneFilter == 'All'
+        ? store.tableZones
+        : store.tableZones.where((z) => z == _zoneFilter).toList();
+    final canSettle = store.currentUser?.role.canSettleBills ?? false;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -271,44 +371,126 @@ class _POSScreenState extends State<POSScreen> {
           primary: true,
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
               sliver: SliverToBoxAdapter(
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 14,
-                  runSpacing: 12,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 14,
+                      runSpacing: 12,
                       children: [
-                        Text(
-                          'Select Table Number',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: StitchColors.textDark,
-                          ),
+                        const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Table View & Floor Zones',
+                              style: TextStyle(
+                                fontSize: 23,
+                                fontWeight: FontWeight.w800,
+                                color: StitchColors.textDark,
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'Tap any table to take orders. Waiter-owned tables stay locked until customer bill is settled.',
+                              style: TextStyle(
+                                color: StitchColors.textMuted,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: 4),
-                        Text(
-                          'Tap any table to add dishes for an existing customer or start a new customer order.',
-                          style: TextStyle(
-                            color: StitchColors.textMuted,
-                            fontSize: 14.5,
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                store.setOrderType('Delivery');
+                                setState(() => _showTableFirst = false);
+                              },
+                              icon: const Icon(Icons.delivery_dining, size: 17),
+                              label: const Text('Delivery'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                store.setOrderType('Pick Up');
+                                setState(() => _showTableFirst = false);
+                              },
+                              icon: const Icon(Icons.takeout_dining, size: 17),
+                              label: const Text('Pick Up'),
+                            ),
+                            if (store.isAdmin)
+                              ElevatedButton.icon(
+                                onPressed: () =>
+                                    ManageTablesAndCategoriesDialog.show(
+                                        context),
+                                icon: const Icon(Icons.add, size: 17),
+                                label: const Text('Manage Tables'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: StitchColors.surfaceWhite,
+                        borderRadius: BorderRadius.circular(10),
+                        border:
+                            Border.all(color: StitchColors.outlineVariant),
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 14,
+                        runSpacing: 10,
+                        children: [
+                          Wrap(
+                            spacing: 14,
+                            runSpacing: 8,
+                            children: [
+                              _legendDot(StitchColors.surfaceWhite,
+                                  StitchColors.outlineVariant, 'Blank Table'),
+                              _legendDot(StitchColors.warningBg,
+                                  StitchColors.warning, 'Running KOT'),
+                              _legendDot(StitchColors.primaryContainer,
+                                  StitchColors.primary, 'Running Table'),
+                              _legendDot(StitchColors.successBg,
+                                  StitchColors.success, 'Printed Table'),
+                              _legendDot(const Color(0xFFFFEDD5),
+                                  const Color(0xFFEA580C), 'Paid Table'),
+                            ],
+                          ),
+                          Wrap(
+                            spacing: 6,
+                            children: ['All', 'Occupied', 'Available'].map((f) {
+                              return ChoiceChip(
+                                label: Text(f),
+                                selected: _tableFilter == f,
+                                onSelected: (_) =>
+                                    setState(() => _tableFilter = f),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
-                      children: ['All', 'Occupied', 'Available'].map((f) {
-                        final active = _tableFilter == f;
-                        return ChoiceChip(
-                          label: Text(f),
-                          selected: active,
-                          onSelected: (_) => setState(() => _tableFilter = f),
+                      children: zones.map((z) {
+                        final selected = _zoneFilter == z;
+                        return FilterChip(
+                          label: Text(z == 'All' ? 'All Zones' : z),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _zoneFilter = z),
                         );
                       }).toList(),
                     ),
@@ -316,153 +498,267 @@ class _POSScreenState extends State<POSScreen> {
                 ),
               ),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisExtent: 146,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (_, idx) {
-                    final t = displayed[idx];
-                    final openOrder = store.openOrderForTable(t);
-                    final isOccupied = openOrder != null;
-                    final itemCount = openOrder?.items.fold<int>(
-                            0,
-                            (s, i) =>
-                                s + ((i['quantity'] as num?)?.toInt() ?? 1)) ??
-                        0;
-
-                    return Material(
-                      color: isOccupied
-                          ? StitchColors.warningBg
-                          : StitchColors.surfaceWhite,
-                      borderRadius: BorderRadius.circular(14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => _onWaiterTableSelected(context, store, t),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isOccupied
-                                  ? StitchColors.warning
-                                  : StitchColors.outlineVariant,
-                              width: 1.5,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      t,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        color: StitchColors.textDark,
-                                      ),
-                                    ),
-                                  ),
-                                  Icon(
-                                    isOccupied
-                                        ? Icons.people
-                                        : Icons.table_restaurant,
-                                    color: isOccupied
-                                        ? StitchColors.warningText
-                                        : StitchColors.success,
-                                    size: 22,
-                                  ),
-                                ],
+            for (final zone in activeZones) ...[
+              Builder(builder: (_) {
+                final zoneTables = allTables.where((t) {
+                  if (store.areaForTable(t) != zone) return false;
+                  final isOccupied = store.openOrderForTable(t) != null;
+                  if (_tableFilter == 'Occupied') return isOccupied;
+                  if (_tableFilter == 'Available') return !isOccupied;
+                  return true;
+                }).toList();
+                if (zoneTables.isEmpty) {
+                  return const SliverToBoxAdapter(child: SizedBox.shrink());
+                }
+                return SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(24, 6, 24, 14),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          children: [
+                            Text(
+                              zone,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: StitchColors.primary,
                               ),
-                              if (isOccupied) ...[
-                                Text(
-                                  '${openOrder.id} · $itemCount item(s)',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: StitchColors.warningText,
-                                  ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: StitchColors.surfaceLow,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${zoneTables.length} tables',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: StitchColors.textMuted,
                                 ),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.75),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                      ),
-                                      child: const Text(
-                                        'Existing / New',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: StitchColors.warningText,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      '₹${openOrder.total.toStringAsFixed(0)}',
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w800,
-                                        color: StitchColors.warningText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ] else ...[
-                                const Text(
-                                  'Ready for seating',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: StitchColors.textMuted,
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: StitchColors.successBg,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const Text(
-                                    'Available · Tap to Start',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: StitchColors.successText,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    );
-                  },
-                  childCount: displayed.length,
-                ),
-              ),
-            ),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: zoneTables.length,
+                        gridDelegate:
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisExtent: 158,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                        ),
+                        itemBuilder: (_, idx) {
+                          final t = zoneTables[idx];
+                          final openOrder = store.openOrderForTable(t);
+                          final isOccupied = openOrder != null;
+                          final vis = _tableStateVisual(store, t);
+                          final lockedByOther =
+                              store.isTableLockedByAnotherWaiter(t);
+                          final restrictedArea =
+                              !store.canCurrentUserAccessTable(t);
+                          final waiterOwner = store.waiterOwnerNameForTable(t);
+                          final itemCount = openOrder?.items.fold<int>(
+                                  0,
+                                  (s, i) =>
+                                      s +
+                                      ((i['quantity'] as num?)?.toInt() ?? 1)) ??
+                              0;
+
+                          return Opacity(
+                            opacity: restrictedArea ? 0.55 : 1.0,
+                            child: Material(
+                              color: vis.bg,
+                              borderRadius: BorderRadius.circular(14),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () =>
+                                    _onWaiterTableSelected(context, store, t),
+                                child: Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: lockedByOther
+                                          ? StitchColors.error
+                                          : vis.border,
+                                      width: isOccupied ? 1.8 : 1.3,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              t,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w800,
+                                                color: StitchColors.textDark,
+                                              ),
+                                            ),
+                                          ),
+                                          if (lockedByOther)
+                                            const Icon(Icons.lock,
+                                                color: StitchColors.error,
+                                                size: 18)
+                                          else
+                                            Icon(vis.icon,
+                                                color: vis.text, size: 20),
+                                        ],
+                                      ),
+                                      if (isOccupied) ...[
+                                        Text(
+                                          '${openOrder.id} · $itemCount items · ${openOrder.paxCount} Pax',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: vis.text,
+                                          ),
+                                        ),
+                                        if (waiterOwner != null)
+                                          Text(
+                                            lockedByOther
+                                                ? 'Locked by $waiterOwner'
+                                                : 'Waiter: $waiterOwner',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: lockedByOther
+                                                  ? StitchColors.error
+                                                  : vis.text,
+                                            ),
+                                          ),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.8),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                vis.label,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: vis.text,
+                                                ),
+                                              ),
+                                            ),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (canSettle)
+                                                  InkWell(
+                                                    onTap: () async {
+                                                      await store.markBillPrinted(
+                                                          openOrder.id);
+                                                      if (!context.mounted) {
+                                                        return;
+                                                      }
+                                                      await ReceiptPreviewDialog
+                                                          .show(context,
+                                                              openOrder);
+                                                    },
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                              right: 6),
+                                                      child: Icon(
+                                                        Icons.print,
+                                                        size: 17,
+                                                        color: vis.text,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                Text(
+                                                  '₹${openOrder.total.toStringAsFixed(0)}',
+                                                  style: TextStyle(
+                                                    fontFamily: 'monospace',
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: vis.text,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ] else ...[
+                                        Text(
+                                          restrictedArea
+                                              ? 'Zone restricted'
+                                              : 'Ready for seating',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: StitchColors.textMuted,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: store.tableStatus(t) ==
+                                                    TableVisualStatus.paid
+                                                ? Colors.white
+                                                    .withValues(alpha: 0.8)
+                                                : StitchColors.successBg,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            vis.label,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: vis.text,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ]),
+                  ),
+                );
+              }),
+            ],
           ],
         );
       },
@@ -544,12 +840,43 @@ class ProductGrid extends StatefulWidget {
 
 class _ProductGridState extends State<ProductGrid> {
   final _searchCtrl = TextEditingController();
+  final _shortCodeCtrl = TextEditingController();
   int _searchFieldVersion = 0;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _shortCodeCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _submitShortCode(BuildContext context, POSStore store) async {
+    final code = _shortCodeCtrl.text.trim();
+    if (code.isEmpty) return;
+    final res = store.addByShortCode(code);
+    if (res.product == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('No dish found for Short Code "$code".'),
+        ),
+      );
+      return;
+    }
+    _shortCodeCtrl.clear();
+    if (!res.addedDirectly) {
+      await _handleAddProduct(context, res.product!, forceDialog: true);
+    } else {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(milliseconds: 900),
+            content: Text('Added #${res.product!.shortCode} ${res.product!.name}'),
+          ),
+        );
+    }
   }
 
   void _openTableBoardModal(BuildContext context, POSStore store) {
@@ -589,8 +916,17 @@ class _ProductGridState extends State<ProductGrid> {
               return InkWell(
                 borderRadius: BorderRadius.circular(10),
                 onTap: () {
-                  store.setTable(t);
+                  final ok = store.setTable(t);
                   Navigator.pop(ctx);
+                  if (!ok && store.lastLockNotice != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: StitchColors.error,
+                        content: Text(store.lastLockNotice!),
+                      ),
+                    );
+                  }
                 },
                 child: Container(
                   width: 132,
@@ -799,6 +1135,7 @@ class _ProductGridState extends State<ProductGrid> {
                 Row(
                   children: [
                     Expanded(
+                      flex: 3,
                       child: SizedBox(
                         height: 42,
                         child: TextField(
@@ -807,12 +1144,34 @@ class _ProductGridState extends State<ProductGrid> {
                           onChanged: (val) => store.setSearchQuery(val),
                           decoration: const InputDecoration(
                             hintText:
-                                'Search dish name (e.g. Fish, Chicken, Meals, Chai)...',
+                                'Search dish name (e.g. Fish, Chicken, Meals)...',
                             prefixIcon:
                                 Icon(Icons.search, color: StitchColors.outline),
                             contentPadding: EdgeInsets.symmetric(
                                 horizontal: 14, vertical: 8),
                           ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 155,
+                      height: 42,
+                      child: TextField(
+                        controller: _shortCodeCtrl,
+                        onSubmitted: (_) => _submitShortCode(context, store),
+                        decoration: InputDecoration(
+                          hintText: 'Short Code',
+                          prefixIcon: const Icon(Icons.tag,
+                              size: 17, color: StitchColors.primary),
+                          suffixIcon: IconButton(
+                            tooltip: 'Quick Add by Short Code',
+                            icon: const Icon(Icons.add_circle,
+                                size: 18, color: StitchColors.primary),
+                            onPressed: () => _submitShortCode(context, store),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 8),
                         ),
                       ),
                     ),
@@ -824,6 +1183,7 @@ class _ProductGridState extends State<ProductGrid> {
                           FocusManager.instance.primaryFocus?.unfocus();
                           setState(() {
                             _searchCtrl.clear();
+                            _shortCodeCtrl.clear();
                             _searchFieldVersion++;
                           });
                           store.setSearchQuery('');
@@ -839,8 +1199,9 @@ class _ProductGridState extends State<ProductGrid> {
                   runSpacing: 7,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ...store.currentCategories.map((cat) {
+                    ...['All', 'Favorites', ...store.currentCategories.where((c) => c != 'All' && c != 'Favorites')].map((cat) {
                       final active = store.selectedCategory == cat;
+                      final isFavChip = cat == 'Favorites';
                       return InkWell(
                         borderRadius: BorderRadius.circular(8),
                         onTap: () => store.setCategory(cat),
@@ -849,20 +1210,35 @@ class _ProductGridState extends State<ProductGrid> {
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
                             color: active
-                                ? StitchColors.primary
-                                : StitchColors.surfaceWhite,
+                                ? (isFavChip
+                                    ? StitchColors.warning
+                                    : StitchColors.primary)
+                                : (isFavChip
+                                    ? StitchColors.warningBg
+                                    : StitchColors.surfaceWhite),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: active
-                                  ? StitchColors.primary
-                                  : StitchColors.outlineVariant,
+                                  ? (isFavChip
+                                      ? StitchColors.warning
+                                      : StitchColors.primary)
+                                  : (isFavChip
+                                      ? StitchColors.warning
+                                      : StitchColors.outlineVariant),
                               width: 1.5,
                             ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (active) ...[
+                              if (isFavChip) ...[
+                                Icon(Icons.star,
+                                    size: 15,
+                                    color: active
+                                        ? Colors.white
+                                        : StitchColors.warningText),
+                                const SizedBox(width: 5),
+                              ] else if (active) ...[
                                 const Icon(Icons.check,
                                     size: 15, color: Colors.white),
                                 const SizedBox(width: 5),
@@ -874,7 +1250,9 @@ class _ProductGridState extends State<ProductGrid> {
                                   fontWeight: FontWeight.w700,
                                   color: active
                                       ? Colors.white
-                                      : StitchColors.textDark,
+                                      : (isFavChip
+                                          ? StitchColors.warningText
+                                          : StitchColors.textDark),
                                 ),
                               ),
                             ],
@@ -952,7 +1330,58 @@ class _ProductGridState extends State<ProductGrid> {
               ),
             ),
           )
-        else
+        else ...[
+          if (store.customerPhone.isNotEmpty &&
+              store.customerPastFavorites(store.customerPhone).isNotEmpty)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: StitchColors.warningBg.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: StitchColors.warning.withValues(alpha: 0.6)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.star,
+                            size: 15, color: StitchColors.warningText),
+                        SizedBox(width: 6),
+                        Text(
+                          'Guest Past Favorites (Quick Add)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: StitchColors.warningText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: store
+                          .customerPastFavorites(store.customerPhone)
+                          .map((fav) => ActionChip(
+                                avatar: const Icon(Icons.add, size: 15),
+                                label: Text(
+                                  '${fav.shortCode.isNotEmpty ? "#${fav.shortCode} " : ""}${fav.name} · ₹${fav.price.toStringAsFixed(0)}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () =>
+                                    _handleAddProduct(context, fav),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           SliverPadding(
             padding: const EdgeInsets.only(bottom: 20),
             sliver: SliverGrid(
@@ -969,6 +1398,7 @@ class _ProductGridState extends State<ProductGrid> {
               ),
             ),
           ),
+        ],
       ],
     );
   }
@@ -1027,6 +1457,30 @@ class _ProductGridState extends State<ProductGrid> {
                                 color: StitchColors.textDark,
                               ),
                             ),
+                            if (product.shortCode.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: StitchColors.primaryContainer,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '#${product.shortCode}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: StitchColors.primaryDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (product.isFavorite) ...[
+                              const SizedBox(width: 4),
+                              const Icon(Icons.star,
+                                  size: 12, color: StitchColors.warning),
+                            ],
                           ],
                         ),
                       ),
@@ -1267,15 +1721,115 @@ class CartSection extends StatefulWidget {
 
 class _CartSectionState extends State<CartSection> {
   String _paymentMethod = 'UPI';
+  String _partSecondaryMethod = 'UPI';
   bool _showRunningItems = false;
   bool _isSendingKot = false;
+  bool _isComplimentary = false;
   String? _cashError;
   final _cashTenderedCtrl = TextEditingController();
+  final _partFirstAmtCtrl = TextEditingController();
+  final _compReasonCtrl = TextEditingController();
+  final _deliveryAddressCtrl = TextEditingController();
 
   @override
   void dispose() {
     _cashTenderedCtrl.dispose();
+    _partFirstAmtCtrl.dispose();
+    _compReasonCtrl.dispose();
+    _deliveryAddressCtrl.dispose();
     super.dispose();
+  }
+
+  Map<String, double>? _buildPartBreakdown(double total) {
+    final first = (double.tryParse(_partFirstAmtCtrl.text.trim()) ??
+            (total / 2))
+        .clamp(0.0, total);
+    final rest = (total - first).clamp(0.0, total);
+    return {
+      'Cash': first,
+      _partSecondaryMethod: rest,
+    };
+  }
+
+  Future<void> _openHeldOrdersDialog(
+      BuildContext context, POSStore store) async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.pause_circle_outline,
+                color: StitchColors.primary),
+            const SizedBox(width: 8),
+            Text('Held Orders (${store.heldOrders.length})'),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          height: 320,
+          child: store.heldOrders.isEmpty
+              ? const Center(
+                  child: Text('No held orders.',
+                      style: TextStyle(color: StitchColors.textMuted)),
+                )
+              : ListView.separated(
+                  itemCount: store.heldOrders.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(color: StitchColors.outlineVariant),
+                  itemBuilder: (_, i) {
+                    final h = store.heldOrders[i];
+                    return ListTile(
+                      title: Text(
+                        '${h.tableNumber} · ${h.orderType} (${h.items.length} lines)',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '₹${h.estimatedTotal.toStringAsFixed(0)} · ${h.waiterName}${h.customerName.isNotEmpty ? " · ${h.customerName}" : ""}',
+                      ),
+                      trailing: Wrap(
+                        spacing: 6,
+                        children: [
+                          IconButton(
+                            tooltip: 'Discard Held Draft',
+                            icon: const Icon(Icons.delete_outline,
+                                color: StitchColors.error, size: 19),
+                            onPressed: () async {
+                              await store.discardHeldOrder(h.id);
+                              if (ctx.mounted && store.heldOrders.isEmpty) {
+                                Navigator.pop(ctx);
+                              }
+                            },
+                          ),
+                          ElevatedButton(
+                            onPressed: () async {
+                              final ok = await store.resumeHeldOrder(h.id);
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              if (!ok && store.lastLockNotice != null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: StitchColors.error,
+                                    content: Text(store.lastLockNotice!),
+                                  ),
+                                );
+                              }
+                            },
+                            child: const Text('Resume'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openSplitBillDialog(
@@ -1541,14 +2095,87 @@ class _CartSectionState extends State<CartSection> {
         builder: (context, constraints) {
           final useUnifiedScroll = constraints.maxHeight < 420;
           final headerWidgets = <Widget>[
-            // Active Table Selector Header
-            const Text(
-              'Active Table',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: StitchColors.textMuted,
+            // Petpooja Order Type Tabs (Dine In | Delivery | Pick Up | Advance)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: ['Dine In', 'Delivery', 'Pick Up', 'Advance Order']
+                    .map((ot) {
+                  final active = store.activeOrderType == ot;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(
+                        ot == 'Advance Order' ? 'Advance' : ot,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: active ? Colors.white : StitchColors.textDark,
+                        ),
+                      ),
+                      selected: active,
+                      selectedColor: StitchColors.primary,
+                      onSelected: (_) => store.setOrderType(ot),
+                    ),
+                  );
+                }).toList(),
               ),
+            ),
+            const SizedBox(height: 8),
+
+            // Active Table + Pax + Waiter Attribution Row
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    store.activeOrderType == 'Dine In'
+                        ? 'Active Table'
+                        : '${store.activeOrderType} Token / Counter',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: StitchColors.textMuted,
+                    ),
+                  ),
+                ),
+                // Pax stepper
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: StitchColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: StitchColors.outlineVariant),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.groups_outlined,
+                          size: 14, color: StitchColors.textMuted),
+                      const SizedBox(width: 4),
+                      InkWell(
+                        onTap: () => store.setPaxCount(store.activePaxCount - 1),
+                        child: const Icon(Icons.remove, size: 14),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          '${store.activePaxCount} Pax',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: StitchColors.textDark,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => store.setPaxCount(store.activePaxCount + 1),
+                        child: const Icon(Icons.add, size: 14),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 6),
             Row(
@@ -1573,11 +2200,19 @@ class _CartSectionState extends State<CartSection> {
                       isExpanded: true,
                       items: tables.map((t) {
                         final hasOpen = store.openOrderForTable(t) != null;
+                        final lockedOther =
+                            store.isTableLockedByAnotherWaiter(t);
                         return DropdownMenuItem(
                           value: t,
                           child: Row(
                             children: [
-                              if (hasOpen)
+                              if (lockedOther)
+                                const Padding(
+                                  padding: EdgeInsets.only(right: 6),
+                                  child: Icon(Icons.lock,
+                                      size: 13, color: StitchColors.error),
+                                )
+                              else if (hasOpen)
                                 const Padding(
                                   padding: EdgeInsets.only(right: 8),
                                   child: Icon(Icons.circle,
@@ -1585,12 +2220,16 @@ class _CartSectionState extends State<CartSection> {
                                 ),
                               Expanded(
                                 child: Text(
-                                  hasOpen ? '$t · Open' : t,
+                                  lockedOther
+                                      ? '$t · Locked'
+                                      : (hasOpen ? '$t · Open' : t),
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: hasOpen
-                                        ? StitchColors.warningText
-                                        : StitchColors.textDark,
+                                    color: lockedOther
+                                        ? StitchColors.error
+                                        : (hasOpen
+                                            ? StitchColors.warningText
+                                            : StitchColors.textDark),
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14.5,
                                   ),
@@ -1601,7 +2240,18 @@ class _CartSectionState extends State<CartSection> {
                         );
                       }).toList(),
                       onChanged: (val) {
-                        if (val != null) store.setTable(val);
+                        if (val != null) {
+                          final ok = store.setTable(val);
+                          if (!ok && store.lastLockNotice != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                backgroundColor: StitchColors.error,
+                                content: Text(store.lastLockNotice!),
+                              ),
+                            );
+                          }
+                        }
                       },
                     ),
                   ),
@@ -1634,6 +2284,50 @@ class _CartSectionState extends State<CartSection> {
               ],
             ],
           ),
+
+          if (canSettle) ...[
+            const SizedBox(height: 6),
+            Builder(builder: (_) {
+              final waiters = store.staffAccounts
+                  .where((u) => u.role == UserRole.waiter || u.role == UserRole.billing)
+                  .toList();
+              return Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: StitchColors.surfaceLow,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: StitchColors.outlineVariant),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: waiters.any((w) => w.id == store.assignedWaiterId)
+                        ? store.assignedWaiterId
+                        : '',
+                    isExpanded: true,
+                    style: const TextStyle(
+                        fontSize: 12.5, color: StitchColors.textDark),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Captain / Waiter: Auto (Current Staff)'),
+                      ),
+                      ...waiters.map((w) => DropdownMenuItem(
+                            value: w.id,
+                            child: Text('Captain: ${w.name}'),
+                          )),
+                    ],
+                    onChanged: (wid) {
+                      final w = waiters
+                          .where((u) => u.id == wid)
+                          .firstOrNull;
+                      store.setAssignedWaiter(w);
+                    },
+                  ),
+                ),
+              );
+            }),
+          ],
 
           const SizedBox(height: 10),
           ];
@@ -1764,7 +2458,21 @@ class _CartSectionState extends State<CartSection> {
                                 Expanded(
                                   child: ElevatedButton(
                                     onPressed: () async {
+                                      if (_paymentMethod == 'Due' &&
+                                          (openTableOrder.customerName.trim().isEmpty ||
+                                              openTableOrder.customerPhone.trim().isEmpty) &&
+                                          (store.customerName.trim().isEmpty ||
+                                              store.customerPhone.trim().isEmpty)) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            backgroundColor: StitchColors.error,
+                                            content: Text('Add Guest Name & Phone before settling as Due.'),
+                                          ),
+                                        );
+                                        return;
+                                      }
                                       if (_paymentMethod == 'Cash' &&
+                                          !_isComplimentary &&
                                           _cashTenderedCtrl.text
                                               .trim()
                                               .isNotEmpty) {
@@ -1784,18 +2492,44 @@ class _CartSectionState extends State<CartSection> {
                                           return;
                                         }
                                       }
+                                      final isPart = _paymentMethod == 'Part';
+                                      final breakdown = isPart
+                                          ? _buildPartBreakdown(openTableOrder.total)
+                                          : null;
                                       final settled =
                                           await store.settleOpenOrder(
                                         openTableOrder.id,
-                                        paymentMethod: _paymentMethod,
+                                        paymentMethod: isPart
+                                            ? 'Part (Cash + $_partSecondaryMethod)'
+                                            : _paymentMethod,
+                                        splitSummary: isPart
+                                            ? 'Cash ₹${(breakdown!['Cash'] ?? 0).toStringAsFixed(0)} + $_partSecondaryMethod ₹${(breakdown[_partSecondaryMethod] ?? 0).toStringAsFixed(0)}'
+                                            : 'Full Bill',
+                                        paymentBreakdown: breakdown,
+                                        isDue: _paymentMethod == 'Due',
+                                        isComplimentary: _isComplimentary,
+                                        complimentaryReason:
+                                            _compReasonCtrl.text.trim(),
+                                        overrideCustomerName:
+                                            store.customerName.isNotEmpty
+                                                ? store.customerName
+                                                : null,
+                                        overrideCustomerPhone:
+                                            store.customerPhone.isNotEmpty
+                                                ? store.customerPhone
+                                                : null,
                                       );
                                       if (context.mounted && settled != null) {
                                         _cashTenderedCtrl.clear();
+                                        await store.markBillPrinted(settled.id);
+                                        if (!context.mounted) return;
                                         await ReceiptPreviewDialog.show(
                                             context, settled);
                                       }
                                     },
-                                    child: Text('Settle ($_paymentMethod)'),
+                                    child: Text(_isComplimentary
+                                        ? 'Settle Complimentary'
+                                        : 'Settle ($_paymentMethod)'),
                                   ),
                                 ),
                               ],
@@ -1805,6 +2539,153 @@ class _CartSectionState extends State<CartSection> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                  ],
+
+                  // Delivery / Pick Up / Advance Order Context Strip
+                  if (store.activeOrderType != 'Dine In') ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: StitchColors.primaryContainer.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: StitchColors.primary.withValues(alpha: 0.4)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (store.activeOrderType == 'Delivery') ...[
+                            TextField(
+                              controller: _deliveryAddressCtrl,
+                              onChanged: (v) =>
+                                  store.setDeliveryDetails(address: v),
+                              decoration: const InputDecoration(
+                                labelText: 'Delivery Address',
+                                hintText: 'Flat / Street / Landmark',
+                                isDense: true,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<String>(
+                                    initialValue: store.deliveryRiders
+                                            .contains(store.deliveryRider)
+                                        ? store.deliveryRider
+                                        : null,
+                                    isDense: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Rider / Delivery Boy',
+                                      isDense: true,
+                                    ),
+                                    items: store.deliveryRiders
+                                        .map((r) => DropdownMenuItem(
+                                              value: r,
+                                              child: Text(r,
+                                                  overflow:
+                                                      TextOverflow.ellipsis),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) => store.setDeliveryDetails(
+                                        rider: v ?? ''),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 100,
+                                  child: DropdownButtonFormField<int>(
+                                    initialValue: store.prepMinutes,
+                                    isDense: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Prep (Min)',
+                                      isDense: true,
+                                    ),
+                                    items: const [15, 20, 30, 45, 60]
+                                        .map((m) => DropdownMenuItem(
+                                            value: m, child: Text('$m min')))
+                                        .toList(),
+                                    onChanged: (m) => store.setDeliveryDetails(
+                                        prepMins: m ?? 20),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ] else if (store.activeOrderType == 'Pick Up') ...[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Counter Pick Up Prep Timer',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: StitchColors.primaryDark,
+                                  ),
+                                ),
+                                DropdownButton<int>(
+                                  value: store.prepMinutes,
+                                  isDense: true,
+                                  items: const [10, 15, 20, 30, 45]
+                                      .map((m) => DropdownMenuItem(
+                                          value: m, child: Text('$m mins')))
+                                      .toList(),
+                                  onChanged: (m) => store.setDeliveryDetails(
+                                      prepMins: m ?? 15),
+                                ),
+                              ],
+                            ),
+                          ] else if (store.activeOrderType == 'Advance Order') ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final picked = await showDatePicker(
+                                        context: context,
+                                        initialDate: store.scheduledFor ??
+                                            DateTime.now().add(
+                                                const Duration(days: 1)),
+                                        firstDate: DateTime.now(),
+                                        lastDate: DateTime.now()
+                                            .add(const Duration(days: 90)),
+                                      );
+                                      if (picked != null) {
+                                        store.setAdvanceDetails(when: picked);
+                                      }
+                                    },
+                                    icon: const Icon(Icons.event, size: 16),
+                                    label: Text(
+                                      store.scheduledFor == null
+                                          ? 'Pick Event Date'
+                                          : '${store.scheduledFor!.day}/${store.scheduledFor!.month}/${store.scheduledFor!.year}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 120,
+                                  child: TextField(
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                            decimal: true),
+                                    onChanged: (v) => store.setAdvanceDetails(
+                                        advanceAmount:
+                                            double.tryParse(v.trim()) ?? 0.0),
+                                    decoration: const InputDecoration(
+                                      labelText: 'Advance (₹)',
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
 
                   Row(
@@ -1821,7 +2702,23 @@ class _CartSectionState extends State<CartSection> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (store.heldOrders.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 30),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: () =>
+                                _openHeldOrdersDialog(context, store),
+                            icon: const Icon(Icons.pause_circle_outline,
+                                size: 15),
+                            label: Text('Held (${store.heldOrders.length})',
+                                style: const TextStyle(fontSize: 11.5)),
+                          ),
+                        ),
                       Text(
                         '$totalCartItems ${totalCartItems == 1 ? "dish" : "dishes"}',
                         style: const TextStyle(
@@ -2152,18 +3049,52 @@ class _CartSectionState extends State<CartSection> {
           ),
 
           if (canSettle) ...[
+            if (store.currentUser?.role.canApplyOffers ?? false) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilterChip(
+                    avatar: const Icon(Icons.auto_awesome, size: 15),
+                    label: const Text('BOGO (Buy 1 Get 1)',
+                        style: TextStyle(fontSize: 12)),
+                    selected: store.isBogoActive,
+                    onSelected: (v) => store.toggleBogoOffer(v),
+                  ),
+                  FilterChip(
+                    avatar: const Icon(Icons.card_giftcard, size: 15),
+                    label: const Text('Complimentary',
+                        style: TextStyle(fontSize: 12)),
+                    selected: _isComplimentary,
+                    onSelected: (v) => setState(() => _isComplimentary = v),
+                  ),
+                ],
+              ),
+              if (_isComplimentary) ...[
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _compReasonCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Complimentary / Waived-Off Reason',
+                    hintText: 'e.g. Owner guest, Hospitality recovery',
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: _PaymentChip(
-                    label: 'UPI QR',
+                    label: 'UPI',
                     icon: Icons.qr_code_2,
                     selected: _paymentMethod == 'UPI',
                     onTap: () => setState(() => _paymentMethod = 'UPI'),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _PaymentChip(
                     label: 'Cash',
@@ -2172,7 +3103,7 @@ class _CartSectionState extends State<CartSection> {
                     onTap: () => setState(() => _paymentMethod = 'Cash'),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _PaymentChip(
                     label: 'Card',
@@ -2181,8 +3112,129 @@ class _CartSectionState extends State<CartSection> {
                     onTap: () => setState(() => _paymentMethod = 'Card'),
                   ),
                 ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Part',
+                    icon: Icons.call_split,
+                    selected: _paymentMethod == 'Part',
+                    onTap: () => setState(() {
+                      _paymentMethod = 'Part';
+                      final due = store.cartGrandTotal > 0
+                          ? store.cartGrandTotal
+                          : (openTableOrder?.total ?? 0);
+                      if (_partFirstAmtCtrl.text.trim().isEmpty && due > 0) {
+                        _partFirstAmtCtrl.text = (due / 2).toStringAsFixed(0);
+                      }
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _PaymentChip(
+                    label: 'Due',
+                    icon: Icons.schedule,
+                    selected: _paymentMethod == 'Due',
+                    onTap: () => setState(() => _paymentMethod = 'Due'),
+                  ),
+                ),
               ],
             ),
+            if (_paymentMethod == 'Part' &&
+                (store.cartGrandTotal > 0 || openTableOrder != null)) ...[
+              const SizedBox(height: 8),
+              Builder(builder: (_) {
+                final due = store.cartGrandTotal > 0
+                    ? store.cartGrandTotal
+                    : (openTableOrder?.total ?? 0);
+                final cashLeg = (double.tryParse(_partFirstAmtCtrl.text.trim()) ??
+                        (due / 2))
+                    .clamp(0.0, due);
+                final balanceLeg = (due - cashLeg).clamp(0.0, due);
+                return Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: StitchColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: StitchColors.outlineVariant),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _partFirstAmtCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Cash Amount (₹)',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            DropdownButton<String>(
+                              value: _partSecondaryMethod,
+                              isDense: true,
+                              items: const ['UPI', 'Card']
+                                  .map((m) => DropdownMenuItem(
+                                      value: m, child: Text('Balance $m')))
+                                  .toList(),
+                              onChanged: (v) => setState(
+                                  () => _partSecondaryMethod = v ?? 'UPI'),
+                            ),
+                            Text(
+                              '₹${balanceLeg.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w800,
+                                color: StitchColors.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+            if (_paymentMethod == 'Due') ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: StitchColors.warningBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: StitchColors.warning),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline,
+                        size: 16, color: StitchColors.warningText),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        (store.customerName.isNotEmpty ||
+                                (openTableOrder?.customerName.isNotEmpty ??
+                                    false))
+                            ? 'Pay Later / Credit for ${store.customerName.isNotEmpty ? store.customerName : openTableOrder!.customerName}'
+                            : 'Select/Add Guest CRM Name & Phone above to record Due credit.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: StitchColors.warningText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_paymentMethod == 'Cash' &&
                 (store.cartGrandTotal > 0 || openTableOrder != null)) ...[
               const SizedBox(height: 8),
@@ -2324,43 +3376,70 @@ class _CartSectionState extends State<CartSection> {
 
           final actionWidgets = <Widget>[
           const SizedBox(height: 10),
-          SizedBox(
-            height: 46,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: StitchColors.success,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: (store.cart.isEmpty || _isSendingKot)
-                  ? null
-                  : () async {
-                      setState(() => _isSendingKot = true);
-                      final order = await store.sendTableOrderToKitchen();
-                      if (mounted) {
-                        setState(() => _isSendingKot = false);
-                      }
-                      if (!context.mounted || order == null) return;
-                      ScaffoldMessenger.of(context)
-                        ..clearSnackBars()
-                        ..showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            content: Text(
-                              'Kitchen KOT sent for ${order.tableNumber} (${order.id})!',
+          Row(
+            children: [
+              SizedBox(
+                height: 46,
+                child: OutlinedButton.icon(
+                  onPressed: store.cart.isEmpty
+                      ? null
+                      : () async {
+                          final held = await store.holdCurrentCart();
+                          if (!context.mounted || held == null) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(
+                                  'Order parked on Hold (${held.tableNumber}) without KOT.'),
                             ),
-                          ),
-                        );
-                    },
-              icon: const Icon(Icons.soup_kitchen, size: 20),
-              label: Text(
-                _isSendingKot
-                    ? 'Sending to Kitchen...'
-                    : (openTableOrder != null
-                        ? 'Add to ${store.activeTable} & Kitchen KOT'
-                        : 'Send to Kitchen (KOT)'),
-                overflow: TextOverflow.ellipsis,
+                          );
+                        },
+                  icon: const Icon(Icons.pause, size: 17),
+                  label: const Text('Hold'),
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: StitchColors.success,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: (store.cart.isEmpty || _isSendingKot)
+                        ? null
+                        : () async {
+                            setState(() => _isSendingKot = true);
+                            final order = await store.sendTableOrderToKitchen();
+                            if (mounted) {
+                              setState(() => _isSendingKot = false);
+                            }
+                            if (!context.mounted || order == null) return;
+                            ScaffoldMessenger.of(context)
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  content: Text(
+                                    'Kitchen KOT sent for ${order.tableNumber} (${order.id})!',
+                                  ),
+                                ),
+                              );
+                          },
+                    icon: const Icon(Icons.soup_kitchen, size: 20),
+                    label: Text(
+                      _isSendingKot
+                          ? 'Sending...'
+                          : (openTableOrder != null
+                              ? 'Add to ${store.activeTable} KOT'
+                              : 'Send to Kitchen (KOT)'),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
 
           if (canSettle) ...[
@@ -2370,21 +3449,85 @@ class _CartSectionState extends State<CartSection> {
                 SizedBox(
                   height: 44,
                   child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
                     onPressed: store.cart.isEmpty
                         ? null
                         : () => _openSplitBillDialog(context, store),
-                    child: const Text('Split Bill'),
+                    child: const Text('Split'),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: store.cart.isEmpty
+                        ? null
+                        : () async {
+                            if (_paymentMethod == 'Due' &&
+                                (store.customerName.trim().isEmpty ||
+                                    store.customerPhone.trim().isEmpty)) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  backgroundColor: StitchColors.error,
+                                  content: Text('Add Guest Name & Phone for Due bill.'),
+                                ),
+                              );
+                              return;
+                            }
+                            final isPart = _paymentMethod == 'Part';
+                            final breakdown = isPart
+                                ? _buildPartBreakdown(store.cartGrandTotal)
+                                : null;
+                            final order = await store.processCheckout(
+                              paymentMethod: isPart
+                                  ? 'Part (Cash + $_partSecondaryMethod)'
+                                  : _paymentMethod,
+                              splitSummary: isPart
+                                  ? 'Cash ₹${(breakdown!['Cash'] ?? 0).toStringAsFixed(0)} + $_partSecondaryMethod ₹${(breakdown[_partSecondaryMethod] ?? 0).toStringAsFixed(0)}'
+                                  : 'Full Bill',
+                              paymentBreakdown: breakdown,
+                              isDue: _paymentMethod == 'Due',
+                              isComplimentary: _isComplimentary,
+                              complimentaryReason: _compReasonCtrl.text.trim(),
+                            );
+                            if (!context.mounted || order == null) return;
+                            _cashTenderedCtrl.clear();
+                            setState(() => _isComplimentary = false);
+                            await DigitalEBillDialog.show(context, order);
+                          },
+                    icon: const Icon(Icons.share_outlined, size: 17),
+                    label: const Text('eBill'),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Expanded(
                   child: SizedBox(
                     height: 44,
                     child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
                       onPressed: store.cart.isEmpty
                           ? null
                           : () async {
+                              if (_paymentMethod == 'Due' &&
+                                  (store.customerName.trim().isEmpty ||
+                                      store.customerPhone.trim().isEmpty)) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    backgroundColor: StitchColors.error,
+                                    content: Text('Add Guest Name & Phone for Due credit.'),
+                                  ),
+                                );
+                                return;
+                              }
                               if (_paymentMethod == 'Cash' &&
+                                  !_isComplimentary &&
                                   _cashTenderedCtrl.text.trim().isNotEmpty) {
                                 final parsedCash = double.tryParse(
                                     _cashTenderedCtrl.text.trim());
@@ -2399,12 +3542,29 @@ class _CartSectionState extends State<CartSection> {
                                   return;
                                 }
                               }
+                              final isPart = _paymentMethod == 'Part';
+                              final breakdown = isPart
+                                  ? _buildPartBreakdown(store.cartGrandTotal)
+                                  : null;
                               final order = await store.processCheckout(
-                                paymentMethod: _paymentMethod,
+                                paymentMethod: isPart
+                                    ? 'Part (Cash + $_partSecondaryMethod)'
+                                    : _paymentMethod,
+                                splitSummary: isPart
+                                    ? 'Cash ₹${(breakdown!['Cash'] ?? 0).toStringAsFixed(0)} + $_partSecondaryMethod ₹${(breakdown[_partSecondaryMethod] ?? 0).toStringAsFixed(0)}'
+                                    : 'Full Bill',
+                                paymentBreakdown: breakdown,
+                                isDue: _paymentMethod == 'Due',
+                                isComplimentary: _isComplimentary,
+                                complimentaryReason:
+                                    _compReasonCtrl.text.trim(),
                               );
                               if (!context.mounted) return;
                               if (order != null) {
                                 _cashTenderedCtrl.clear();
+                                setState(() => _isComplimentary = false);
+                                await store.markBillPrinted(order.id);
+                                if (!context.mounted) return;
                                 await ReceiptPreviewDialog.show(context, order);
                               } else if (store.lastSyncError != null) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -2416,7 +3576,12 @@ class _CartSectionState extends State<CartSection> {
                               }
                             },
                       icon: const Icon(Icons.print, size: 18),
-                      label: const Text('Pay & Print Bill'),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_isComplimentary
+                            ? 'Comp & Print'
+                            : 'Pay & Print Bill'),
+                      ),
                     ),
                   ),
                 ),
@@ -2550,24 +3715,28 @@ class _PaymentChip extends StatelessWidget {
               width: 1.5,
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 17,
-                color: selected ? Colors.white : StitchColors.textDark,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
                   color: selected ? Colors.white : StitchColors.textDark,
                 ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : StitchColors.textDark,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

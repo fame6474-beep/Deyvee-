@@ -177,6 +177,134 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
             const SizedBox(height: 22),
 
+            // Order Types Split & Revenue Leakage / Audit Control Card
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 900;
+                final orderTypesCard = Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.storefront,
+                              color: Color(0xFF1E40AF), size: 20),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Order Type Split & Operations',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 22, color: Color(0xFFE2E8F0)),
+                      _kvRow('Dine-In Revenue',
+                          '₹${report.dineInRevenue.toStringAsFixed(2)}'),
+                      _kvRow('Delivery Revenue',
+                          '₹${report.deliveryRevenue.toStringAsFixed(2)}'),
+                      _kvRow('Pick Up / Counter Takeaway',
+                          '₹${report.pickupRevenue.toStringAsFixed(2)}'),
+                      _kvRow('Advance / Scheduled Orders',
+                          '₹${report.advanceRevenue.toStringAsFixed(2)}'),
+                      _kvRow('Guest QR Self-Order Sales',
+                          '₹${report.qrRevenue.toStringAsFixed(2)}'),
+                      const Divider(color: Color(0xFFE2E8F0)),
+                      _kvRow(
+                        'Avg Table Turnaround Time',
+                        '${report.avgTurnaroundMinutes} min',
+                        isBold: true,
+                        color: const Color(0xFF1E40AF),
+                      ),
+                    ],
+                  ),
+                );
+                final leakageCard = Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.security,
+                              color: StitchColors.warning, size: 20),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Revenue Leakage & Audit Summary',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 22, color: Color(0xFFE2E8F0)),
+                      _kvRow('Bills Re-Printed',
+                          '${report.reprintedBillsCount} reprints'),
+                      _kvRow('Bills Modified After Print',
+                          '${report.modifiedBillsCount} bills'),
+                      _kvRow('Cancelled KOTs',
+                          '${report.cancelledKotsCount} tickets'),
+                      _kvRow(
+                        'Complimentary / Waived-Off (${report.complimentaryOrdersCount})',
+                        '₹${report.complimentaryTotal.toStringAsFixed(2)}',
+                      ),
+                      _kvRow(
+                        'Sales Returns (${report.returnedOrdersCount})',
+                        '₹${report.returnsTotal.toStringAsFixed(2)}',
+                        color: report.returnsTotal > 0
+                            ? StitchColors.error
+                            : null,
+                      ),
+                      const Divider(color: Color(0xFFE2E8F0)),
+                      _kvRow(
+                        'Due / Pay Later Pending (${report.dueOrdersCount})',
+                        '₹${report.duePendingTotal.toStringAsFixed(2)}',
+                        isBold: true,
+                        color: report.duePendingTotal > 0
+                            ? StitchColors.warningText
+                            : StitchColors.success,
+                      ),
+                    ],
+                  ),
+                );
+
+                if (isWide) {
+                  return IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: orderTypesCard),
+                        const SizedBox(width: 18),
+                        Expanded(child: leakageCard),
+                      ],
+                    ),
+                  );
+                }
+                return Column(
+                  children: [
+                    orderTypesCard,
+                    const SizedBox(height: 16),
+                    leakageCard,
+                  ],
+                );
+              },
+            ),
+
+            const SizedBox(height: 22),
+
             // Top Selling Dishes & Staff Performance
             LayoutBuilder(
               builder: (context, constraints) {

@@ -103,32 +103,72 @@ class MainLayout extends StatelessWidget {
           ],
         ),
         content: SizedBox(
-          width: 440,
-          height: 360,
-          child: store.notifications.isEmpty
+          width: 460,
+          height: 380,
+          child: store.visibleNotifications.isEmpty
               ? const Center(
                   child: Text('No alerts yet.',
                       style: TextStyle(color: StitchColors.textMuted)),
                 )
               : ListView.separated(
-                  itemCount: store.notifications.length,
+                  itemCount: store.visibleNotifications.length,
                   separatorBuilder: (_, _) =>
                       const Divider(color: StitchColors.outlineVariant),
                   itemBuilder: (_, i) {
-                    final n = store.notifications[i];
+                    final n = store.visibleNotifications[i];
+                    final isReady = n.type == 'kot_ready';
+                    final isPreparing = n.type == 'kot_preparing';
                     return ListTile(
+                      tileColor: !n.isRead && (isReady || isPreparing)
+                          ? (isReady
+                              ? StitchColors.successBg.withValues(alpha: 0.45)
+                              : StitchColors.warningBg.withValues(alpha: 0.45))
+                          : null,
+                      onTap: () => store.markNotificationRead(n.id),
                       leading: Icon(
                         n.type == 'low_stock'
                             ? Icons.warning_amber_rounded
                             : n.type == 'ai_reorder'
                                 ? Icons.auto_awesome
-                                : Icons.notifications_active,
+                                : isReady
+                                    ? Icons.room_service
+                                    : isPreparing
+                                        ? Icons.soup_kitchen
+                                        : Icons.notifications_active,
                         color: n.type == 'low_stock'
                             ? StitchColors.primary
-                            : StitchColors.warning,
+                            : isReady
+                                ? StitchColors.success
+                                : StitchColors.warning,
                       ),
-                      title: Text(n.title,
-                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(n.title,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold)),
+                          ),
+                          if (!n.isRead)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isReady
+                                    ? StitchColors.success
+                                    : StitchColors.primary,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'NEW',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                       subtitle: Text(
                         '${n.body}\n${DateFormat('hh:mm a').format(n.createdAt)}',
                         style: const TextStyle(
@@ -704,7 +744,93 @@ class MainLayout extends StatelessWidget {
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1440),
-            child: tabs[safeIndex].page,
+            child: Column(
+              children: [
+                if (store.activeWaiterFoodAlerts.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: store.activeWaiterFoodAlerts.any(
+                              (a) => a.type == 'kot_ready')
+                          ? StitchColors.successBg
+                          : StitchColors.warningBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: store.activeWaiterFoodAlerts.any(
+                                (a) => a.type == 'kot_ready')
+                            ? StitchColors.success
+                            : StitchColors.warning,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          store.activeWaiterFoodAlerts.any(
+                                  (a) => a.type == 'kot_ready')
+                              ? Icons.room_service
+                              : Icons.soup_kitchen,
+                          color: store.activeWaiterFoodAlerts.any(
+                                  (a) => a.type == 'kot_ready')
+                              ? StitchColors.successText
+                              : StitchColors.warningText,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                store.activeWaiterFoodAlerts.first.title,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: store.activeWaiterFoodAlerts.any(
+                                          (a) => a.type == 'kot_ready')
+                                      ? StitchColors.successText
+                                      : StitchColors.warningText,
+                                ),
+                              ),
+                              Text(
+                                store.activeWaiterFoodAlerts.first.body,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: store.activeWaiterFoodAlerts.any(
+                                          (a) => a.type == 'kot_ready')
+                                      ? StitchColors.successText
+                                      : StitchColors.warningText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (store.activeWaiterFoodAlerts.length > 1)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: TextButton(
+                              onPressed: () =>
+                                  _showNotificationsDialog(context, store),
+                              child: Text(
+                                  '+${store.activeWaiterFoodAlerts.length - 1} more'),
+                            ),
+                          ),
+                        TextButton(
+                          onPressed: () => store.markNotificationRead(
+                              store.activeWaiterFoodAlerts.first.id),
+                          child: const Text('Acknowledge'),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(child: tabs[safeIndex].page),
+              ],
+            ),
           ),
         ),
       ),

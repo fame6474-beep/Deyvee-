@@ -110,6 +110,59 @@ class OfflineSyncService {
     _notifyMutation();
   }
 
+  // Table Zone / Area Mapping (Main Hall, AC, Garden, Takeaway, etc.)
+  Map<String, String>? loadTableAreas() {
+    final raw = _sessionBox.get('table_areas');
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return null;
+  }
+
+  Future<void> saveTableAreas(Map<String, String> areas) async {
+    await _sessionBox.put('table_areas', areas);
+    _notifyMutation();
+  }
+
+  // Held Orders (Parked drafts without KOT)
+  List<HeldOrder>? loadHeldOrders() {
+    final raw = _sessionBox.get('held_orders');
+    if (raw is List) {
+      return raw
+          .map((e) => HeldOrder.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return null;
+  }
+
+  Future<void> saveHeldOrders(List<HeldOrder> list) async {
+    await _sessionBox.put('held_orders', list.map((e) => e.toMap()).toList());
+    _notifyMutation();
+  }
+
+  // Delivery Riders
+  List<String>? loadDeliveryRiders() {
+    final raw = _sessionBox.get('delivery_riders');
+    if (raw is List) {
+      return raw.map((e) => e.toString()).toList();
+    }
+    return null;
+  }
+
+  Future<void> saveDeliveryRiders(List<String> riders) async {
+    await _sessionBox.put('delivery_riders', riders);
+    _notifyMutation();
+  }
+
+  // Cancelled KOT audit counter
+  int loadCancelledKotsCount() =>
+      (_sessionBox.get('cancelled_kots_count') as num?)?.toInt() ?? 0;
+
+  Future<void> saveCancelledKotsCount(int count) async {
+    await _sessionBox.put('cancelled_kots_count', count);
+    _notifyMutation();
+  }
+
   // Daily Expenses
   List<DailyExpenseItem>? loadExpenses() {
     final raw = _sessionBox.get('daily_expenses');

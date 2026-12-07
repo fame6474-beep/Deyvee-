@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
@@ -566,42 +565,24 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 
-  String _whatsAppText(BillOrder order, RestaurantSettings settings) {
-    final buf = StringBuffer()
-      ..writeln('*${settings.restaurantName}*')
-      ..writeln('Bill: ${order.id} · ${order.tableNumber}')
-      ..writeln(
-          'Date: ${DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt)}');
-    if (order.customerName.isNotEmpty || order.customerPhone.isNotEmpty) {
-      buf.writeln('Guest: ${order.customerName} ${order.customerPhone}');
-    }
-    buf.writeln('-------------------');
-    for (final item in order.items) {
-      final qty = (item['quantity'] as num?)?.toInt() ?? 1;
-      final price = (item['price'] as num?)?.toDouble() ?? 0.0;
-      buf.writeln('${item['name']} x$qty = ₹${(qty * price).toStringAsFixed(0)}');
-    }
-    buf.writeln('-------------------');
-    if (order.discountAmount > 0) {
-      buf.writeln('Discount: -₹${order.discountAmount.toStringAsFixed(2)}');
-    }
-    buf.writeln('GST (5%): ₹${(order.cgst + order.sgst).toStringAsFixed(2)}');
-    buf.writeln('*Grand Total: ₹${order.total.toStringAsFixed(2)}*');
-    buf.writeln('Payment: ${order.paymentMethod}');
-    return buf.toString();
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
     final filteredOrders = store.orders.where((o) {
       if (_paymentFilter == 'Open') {
         if (!o.isOpen) return false;
+      } else if (_paymentFilter == 'Due') {
+        if (!o.isDue) return false;
+      } else if (_paymentFilter == 'Returned') {
+        if (!o.isReturned) return false;
       } else if (_paymentFilter != 'All') {
         if (o.isOpen) return false;
         if (_paymentFilter == 'Split') {
-          if (!o.paymentMethod.contains('Split')) return false;
-        } else if (o.paymentMethod != _paymentFilter) {
+          if (!o.paymentMethod.contains('Split') &&
+              !o.paymentMethod.contains('Part')) {
+            return false;
+          }
+        } else if (!o.paymentMethod.contains(_paymentFilter)) {
           return false;
         }
       }
@@ -656,27 +637,43 @@ class _BillingScreenState extends State<BillingScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: ['All', 'Open', 'UPI', 'Cash', 'Card', 'Split']
-                    .map((mode) {
-                  final active = _paymentFilter == mode;
-                  return ChoiceChip(
-                    label: Text(
-                      mode == 'Open' ? 'Open Tables' : mode,
-                      style: TextStyle(
-                        color: active ? Colors.white : StitchColors.textDark,
-                        fontWeight: FontWeight.w600,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    'All',
+                    'Open',
+                    'Due',
+                    'Returned',
+                    'UPI',
+                    'Cash',
+                    'Card',
+                    'Split',
+                  ].map((mode) {
+                    final active = _paymentFilter == mode;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          mode == 'Open'
+                              ? 'Open Tables'
+                              : (mode == 'Due' ? 'Due Credit' : mode),
+                          style: TextStyle(
+                            color:
+                                active ? Colors.white : StitchColors.textDark,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        selected: active,
+                        selectedColor: StitchColors.primary,
+                        backgroundColor: StitchColors.surfaceWhite,
+                        checkmarkColor: Colors.white,
+                        onSelected: (_) =>
+                            setState(() => _paymentFilter = mode),
                       ),
-                    ),
-                    selected: active,
-                    selectedColor: StitchColors.primary,
-                    backgroundColor: StitchColors.surfaceWhite,
-                    checkmarkColor: Colors.white,
-                    onSelected: (_) => setState(() => _paymentFilter = mode),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
+                ),
               ),
               const SizedBox(height: 12),
               Expanded(
@@ -759,20 +756,32 @@ class _BillingScreenState extends State<BillingScreen> {
                                           decoration: BoxDecoration(
                                             color: o.isOpen
                                                 ? StitchColors.warningBg
-                                                : StitchColors.successBg,
+                                                : (o.isDue
+                                                    ? const Color(0xFFFFEDD5)
+                                                    : (o.isReturned
+                                                        ? StitchColors.errorBg
+                                                        : StitchColors.successBg)),
                                             borderRadius:
                                                 BorderRadius.circular(999),
                                           ),
                                           child: Text(
                                             o.isOpen
                                                 ? 'Open Table'
-                                                : 'Paid · ${o.paymentMethod}',
+                                                : (o.isDue
+                                                    ? 'Due · ₹${o.dueAmount.toStringAsFixed(0)}'
+                                                    : (o.isReturned
+                                                        ? 'Returned'
+                                                        : 'Paid · ${o.paymentMethod}')),
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
                                               color: o.isOpen
                                                   ? StitchColors.warningText
-                                                  : StitchColors.successText,
+                                                  : (o.isDue
+                                                      ? const Color(0xFF9A3412)
+                                                      : (o.isReturned
+                                                          ? StitchColors.errorText
+                                                          : StitchColors.successText)),
                                             ),
                                           ),
                                         ),
@@ -1148,36 +1157,170 @@ class _BillingScreenState extends State<BillingScreen> {
                     label: const Text('Settle Table Bill'),
                   ),
                 ],
+                if (order.isDue)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: StitchColors.warning,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(155, 48),
+                    ),
+                    onPressed: () async {
+                      String collectMode = 'UPI';
+                      final confirmed = await showDialog<String>(
+                        context: context,
+                        builder: (ctx) => StatefulBuilder(
+                          builder: (ctx, setM) => AlertDialog(
+                            title: Text('Collect Due · ${order.id}'),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Guest: ${order.customerName} (${order.customerPhone})',
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Due Amount: ₹${order.dueAmount.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: StitchColors.primary,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  children: ['UPI', 'Cash', 'Card'].map((m) {
+                                    return ChoiceChip(
+                                      label: Text(m),
+                                      selected: collectMode == m,
+                                      onSelected: (_) =>
+                                          setM(() => collectMode = m),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                child: const Text('Cancel'),
+                              ),
+                              ElevatedButton(
+                                onPressed: () => Navigator.pop(ctx, collectMode),
+                                child: const Text('Confirm Collection'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                      if (confirmed == null) return;
+                      await store.collectDuePayment(
+                        order.id,
+                        paymentMethod: confirmed,
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              'Collected ₹${order.total.toStringAsFixed(0)} via $confirmed for ${order.id}.'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.payments, size: 18),
+                    label: const Text('Collect Due'),
+                  ),
+                if (!order.isOpen && !order.isReturned)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: StitchColors.error,
+                      side: const BorderSide(color: StitchColors.error),
+                      minimumSize: const Size(140, 48),
+                    ),
+                    onPressed: () async {
+                      final reasonCtrl = TextEditingController();
+                      final refundCtrl = TextEditingController(
+                          text: order.total.toStringAsFixed(2));
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text('Sales Return · ${order.id}'),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextField(
+                                controller: refundCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                decoration: const InputDecoration(
+                                  labelText: 'Refund Amount (₹)',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: reasonCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Return Reason *',
+                                  hintText: 'e.g. Wrong dish, Cold food',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                  backgroundColor: StitchColors.error),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Confirm Refund'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
+                      final refundAmt =
+                          double.tryParse(refundCtrl.text.trim()) ??
+                              order.total;
+                      await store.processSalesReturn(
+                        order.id,
+                        reason: reasonCtrl.text.trim(),
+                        refundAmount: refundAmt,
+                      );
+                    },
+                    icon: const Icon(Icons.assignment_return, size: 18),
+                    label: const Text('Sales Return'),
+                  ),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: StitchColors.success,
                     foregroundColor: Colors.white,
-                    minimumSize: const Size(150, 48),
+                    minimumSize: const Size(145, 48),
                   ),
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: _whatsAppText(order, settings)),
-                    );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('WhatsApp bill copied to clipboard!'),
-                        ),
-                      );
-                    }
-                  },
+                  onPressed: () => DigitalEBillDialog.show(context, order),
                   icon: const Icon(Icons.share, size: 18),
-                  label: const Text('Send WhatsApp'),
+                  label: const Text('Send eBill'),
                 ),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     minimumSize: const Size(140, 48),
                   ),
-                  onPressed: () => PdfExportService.printReceipt(
-                    order,
-                    settings: settings,
-                    upiUri: showUpi ? upiUri : null,
-                  ),
+                  onPressed: () async {
+                    await store.markBillPrinted(order.id);
+                    await PdfExportService.printReceipt(
+                      order,
+                      settings: settings,
+                      upiUri: showUpi ? upiUri : null,
+                    );
+                  },
                   icon: const Icon(Icons.print, size: 18),
                   label: const Text('Print Receipt'),
                 ),

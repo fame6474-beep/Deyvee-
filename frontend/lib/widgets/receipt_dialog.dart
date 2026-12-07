@@ -469,3 +469,201 @@ class _DashedDivider extends StatelessWidget {
     );
   }
 }
+
+/// Shareable Digital eBill dialog (WhatsApp / Copy Receipt without paper printing).
+class DigitalEBillDialog extends StatelessWidget {
+  final BillOrder order;
+
+  const DigitalEBillDialog({super.key, required this.order});
+
+  static Future<void> show(BuildContext context, BillOrder order) {
+    return showDialog(
+      context: context,
+      builder: (_) => DigitalEBillDialog(order: order),
+    );
+  }
+
+  String _buildEBillText(RestaurantSettings settings) {
+    final buf = StringBuffer()
+      ..writeln('*${settings.restaurantName} — Digital eBill*')
+      ..writeln('Bill: ${order.id} • ${order.tableNumber} (${order.orderType})')
+      ..writeln('Date: ${DateFormat('dd MMM yyyy, hh:mm a').format(order.createdAt)}');
+    if (order.customerName.isNotEmpty || order.customerPhone.isNotEmpty) {
+      buf.writeln('Guest: ${order.customerName} ${order.customerPhone}'.trim());
+    }
+    buf.writeln('--------------------------');
+    for (final item in order.items) {
+      final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+      final price = (item['price'] as num?)?.toDouble() ?? 0.0;
+      buf.writeln('${item['name']} x$qty = ₹${(qty * price).toStringAsFixed(0)}');
+    }
+    buf.writeln('--------------------------');
+    if (order.discountAmount > 0) {
+      buf.writeln(
+          'Discount (${order.discountLabel}): -₹${order.discountAmount.toStringAsFixed(2)}');
+    }
+    buf.writeln('GST (5%): ₹${(order.cgst + order.sgst).toStringAsFixed(2)}');
+    if (order.serviceCharge > 0) {
+      buf.writeln('Service Charge: ₹${order.serviceCharge.toStringAsFixed(2)}');
+    }
+    buf.writeln('*Total Payable: ₹${order.total.toStringAsFixed(2)}*');
+    buf.writeln('Status: ${order.isDue ? "DUE (Pay Later)" : order.paymentMethod}');
+    buf.writeln('Thank you for dining with us!');
+    return buf.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<POSStore>();
+    final settings = store.settings;
+    final ebillText = _buildEBillText(settings);
+
+    return Dialog(
+      backgroundColor: StitchColors.surfaceWhite,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: StitchColors.outlineVariant, width: 1.5),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 640),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.receipt_outlined, color: StitchColors.primary),
+                      SizedBox(width: 8),
+                      Text(
+                        'Digital eBill Ready',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: StitchColors.textDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: StitchColors.successBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: StitchColors.success),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${order.id} · ${order.tableNumber}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: StitchColors.successText,
+                          ),
+                        ),
+                        Text(
+                          '${order.orderType} · ${order.paxCount} Pax · ${order.paymentMethod}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: StitchColors.successText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '₹${order.total.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: StitchColors.successText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: StitchColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: StitchColors.outlineVariant),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      ebillText,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: StitchColors.textDark,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: ebillText));
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text('Digital eBill copied to clipboard!')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy, size: 17),
+                      label: const Text('Copy eBill'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: StitchColors.success,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: ebillText));
+                        if (!context.mounted) return;
+                        Navigator.pop(context);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(order.customerPhone.isNotEmpty
+                                ? 'WhatsApp eBill copied for ${order.customerPhone}!'
+                                : 'WhatsApp eBill message copied!'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.share, size: 17),
+                      label: const Text('Share WhatsApp'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

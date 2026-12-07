@@ -122,9 +122,11 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
   late final TextEditingController _unitCtrl;
   late final TextEditingController _customCategoryCtrl;
   late final TextEditingController _imageUrlCtrl;
+  late final TextEditingController _shortCodeCtrl;
 
   late String _selectedCategory;
   late bool _isVeg;
+  late bool _isFavorite;
   bool _addingNewCategory = false;
   bool _saving = false;
   late List<ProductVariant> _variants;
@@ -150,6 +152,7 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
     _unitCtrl = TextEditingController(text: p?.unit ?? 'pcs');
     _customCategoryCtrl = TextEditingController();
     _imageUrlCtrl = TextEditingController(text: p?.imageUrl ?? '');
+    _shortCodeCtrl = TextEditingController(text: p?.shortCode ?? '');
 
     final categories = context
         .read<POSStore>()
@@ -164,6 +167,7 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
       _selectedCategory = 'Kerala Specials';
     }
     _isVeg = p?.isVeg ?? true;
+    _isFavorite = p?.isFavorite ?? false;
     _variants = List<ProductVariant>.from(p?.variants ?? []);
     _addons = List<ProductAddon>.from(p?.addons ?? []);
     _recipe = List<RecipeIngredientUsage>.from(p?.recipe ?? []);
@@ -182,6 +186,7 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
     _unitCtrl.dispose();
     _customCategoryCtrl.dispose();
     _imageUrlCtrl.dispose();
+    _shortCodeCtrl.dispose();
     _variantNameCtrl.dispose();
     _variantPriceCtrl.dispose();
     _addonNameCtrl.dispose();
@@ -294,6 +299,8 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
         maxStock: maxStock,
         unit: _unitCtrl.text,
         imageUrl: _imageUrlCtrl.text,
+        shortCode: _shortCodeCtrl.text.trim(),
+        isFavorite: _isFavorite,
         variants: _variants,
         addons: _addons,
         recipe: _recipe,
@@ -310,6 +317,8 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
         maxStock: maxStock,
         unit: _unitCtrl.text,
         imageUrl: _imageUrlCtrl.text,
+        shortCode: _shortCodeCtrl.text.trim(),
+        isFavorite: _isFavorite,
         variants: _variants,
         addons: _addons,
         recipe: _recipe,
@@ -525,6 +534,34 @@ class _AdminDishDialogState extends State<AdminDishDialog> {
                   ),
                   validator: (v) =>
                       (v == null || v.trim().isEmpty) ? 'Enter dish name' : null,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 150,
+                      child: TextFormField(
+                        controller: _shortCodeCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Short Code',
+                          hintText: 'e.g. 101',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SwitchListTile(
+                        value: _isFavorite,
+                        onChanged: (v) => setState(() => _isFavorite = v),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('Favorite Dish',
+                            style: TextStyle(fontSize: 13)),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 Row(
@@ -945,6 +982,7 @@ class _ManageTablesAndCategoriesDialogState
     extends State<ManageTablesAndCategoriesDialog> {
   final _tableCtrl = TextEditingController();
   final _categoryCtrl = TextEditingController();
+  String _selectedArea = 'Main Hall';
 
   @override
   void dispose() {
@@ -956,7 +994,10 @@ class _ManageTablesAndCategoriesDialogState
   Future<void> _addTable() async {
     final name = _tableCtrl.text.trim();
     if (name.isEmpty) return;
-    final ok = await context.read<POSStore>().addTable(name);
+    final ok = await context.read<POSStore>().addTable(
+          name,
+          area: _selectedArea,
+        );
     if (!mounted) return;
     if (ok) {
       _tableCtrl.clear();
@@ -1069,6 +1110,7 @@ class _ManageTablesAndCategoriesDialogState
               Row(
                 children: [
                   Expanded(
+                    flex: 2,
                     child: TextField(
                       controller: _tableCtrl,
                       onSubmitted: (_) => _addTable(),
@@ -1078,6 +1120,31 @@ class _ManageTablesAndCategoriesDialogState
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _selectedArea,
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Zone / Area',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        'Main Hall',
+                        'AC Hall',
+                        'Garden',
+                        'VIP Hall',
+                        'Takeaway',
+                      ]
+                          .map((a) => DropdownMenuItem(
+                              value: a,
+                              child: Text(a, overflow: TextOverflow.ellipsis)))
+                          .toList(),
+                      onChanged: (v) =>
+                          setState(() => _selectedArea = v ?? 'Main Hall'),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1100,6 +1167,7 @@ class _ManageTablesAndCategoriesDialogState
                 spacing: 8,
                 runSpacing: 8,
                 children: store.restaurantTables.map((t) {
+                  final area = store.areaForTable(t);
                   return Semantics(
                     label: 'Table option $t',
                     child: Container(
@@ -1114,7 +1182,7 @@ class _ManageTablesAndCategoriesDialogState
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(t, style: const TextStyle(fontSize: 12.5)),
+                        Text('$t ($area)', style: const TextStyle(fontSize: 12.5)),
                         const SizedBox(width: 6),
                         InkWell(
                           onTap: () => _renameTablePrompt(t),
@@ -1403,6 +1471,7 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
   late final TextEditingController _emailCtrl;
   late final TextEditingController _pinCtrl;
   late UserRole _role;
+  late List<String> _allowedAreas;
   String? _error;
 
   @override
@@ -1412,6 +1481,7 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
     _emailCtrl = TextEditingController(text: widget.existing?.email ?? '');
     _pinCtrl = TextEditingController();
     _role = widget.existing?.role ?? UserRole.waiter;
+    _allowedAreas = List<String>.from(widget.existing?.allowedAreas ?? []);
   }
 
   @override
@@ -1432,6 +1502,7 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
         email: _emailCtrl.text,
         role: _role,
         pin: _pinCtrl.text,
+        allowedAreas: _allowedAreas,
       );
     } else {
       ok = await store.updateStaff(
@@ -1440,6 +1511,7 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
         email: _emailCtrl.text,
         role: _role,
         pin: _pinCtrl.text,
+        allowedAreas: _allowedAreas,
       );
     }
     if (!mounted) return;
@@ -1519,6 +1591,38 @@ class _AdminStaffDialogState extends State<AdminStaffDialog> {
                   return null;
                 },
               ),
+              if (_role == UserRole.waiter) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Allowed Table Zones (empty = all areas)',
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: context.watch<POSStore>().tableZones.map((zone) {
+                    final selected = _allowedAreas.contains(zone);
+                    return FilterChip(
+                      label: Text(zone, style: const TextStyle(fontSize: 11.5)),
+                      selected: selected,
+                      onSelected: (v) {
+                        setState(() {
+                          if (v) {
+                            _allowedAreas.add(zone);
+                          } else {
+                            _allowedAreas.remove(zone);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 10),
                 Text(_error!, style: const TextStyle(color: Color(0xFF1E40AF))),

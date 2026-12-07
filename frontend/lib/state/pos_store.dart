@@ -14,6 +14,14 @@ enum SyncTransportMode {
   offlineCached,
 }
 
+enum TableVisualStatus {
+  blank,
+  runningKot,
+  running,
+  printed,
+  paid,
+}
+
 class POSStore extends ChangeNotifier {
   static bool isValidOptionalPhone(String raw) {
     final trimmed = raw.trim();
@@ -216,22 +224,56 @@ class POSStore extends ChangeNotifier {
 
   final Set<String> _healedRemoteImageIds = {};
 
+  static const Set<String> _defaultFavoriteProductIds = {
+    'board_meals',
+    'board_meals_payasam',
+    '35',
+    'board_chicken_biryani',
+    '31',
+    '29',
+    'board_porotta',
+    'board_chicken_curry',
+    'board_fish_fry',
+    'board_tea',
+    'board_coffee',
+  };
+
   ({List<Product> products, List<Product> healed}) _healDefaultDishImages(
     List<Product> current,
   ) {
+    final defaults = _defaultProducts();
+    final Map<String, int> defaultIndexById = {
+      for (int i = 0; i < defaults.length; i++) defaults[i].id: i,
+    };
     final List<Product> healed = [];
     final List<Product> next = current.map((p) {
+      Product updated = p;
+      bool changed = false;
       final target = _defaultImageByProductId[p.id];
-      if (target == null) return p;
-      final currentUrl = p.imageUrl?.trim() ?? '';
-      final isMissing = currentUrl.isEmpty;
-      final isLegacyMismatch = _legacyMismatchedAssetById[p.id] == currentUrl;
-      if ((isMissing || isLegacyMismatch) && currentUrl != target) {
-        final updated = p.copyWith(imageUrl: target);
-        healed.add(updated);
-        return updated;
+      if (target != null) {
+        final currentUrl = p.imageUrl?.trim() ?? '';
+        final isMissing = currentUrl.isEmpty;
+        final isLegacyMismatch = _legacyMismatchedAssetById[p.id] == currentUrl;
+        if ((isMissing || isLegacyMismatch) && currentUrl != target) {
+          updated = updated.copyWith(imageUrl: target);
+          changed = true;
+        }
       }
-      return p;
+      if (updated.shortCode.trim().isEmpty) {
+        final defIdx = defaultIndexById[p.id];
+        if (defIdx != null) {
+          updated = updated.copyWith(
+            shortCode: '${101 + defIdx}',
+            isFavorite: updated.isFavorite ||
+                _defaultFavoriteProductIds.contains(p.id),
+          );
+          changed = true;
+        }
+      }
+      if (changed) {
+        healed.add(updated);
+      }
+      return updated;
     }).toList();
     return (products: next, healed: healed);
   }
@@ -451,20 +493,59 @@ class POSStore extends ChangeNotifier {
   ];
 
   String activeTable = 'Table 1';
+  Map<String, String> tableAreas = {
+    'Table 1': 'Main Hall',
+    'Table 2': 'Main Hall',
+    'Table 3': 'Main Hall',
+    'Table 4': 'Main Hall',
+    'Table 5': 'Main Hall',
+    'Table 6': 'Main Hall',
+    'Table 7': 'Main Hall',
+    'Table 8': 'Main Hall',
+    'Table 9': 'Main Hall',
+    'Table 10': 'Main Hall',
+    'AC Table 1': 'AC Hall',
+    'AC Table 2': 'AC Hall',
+    'AC Table 3': 'AC Hall',
+    'AC Table 4': 'AC Hall',
+    'Takeaway 1': 'Takeaway',
+    'Takeaway 2': 'Takeaway',
+  };
+  List<String> deliveryRiders = [
+    'Ravi (Rider 1)',
+    'Suresh (Rider 2)',
+    'In-House Express',
+  ];
+  final Set<String> _dismissedPaidTableKeys = {};
+  int _cancelledKotsCount = 0;
 
-  // Cart, Discount, Customer & Loyalty State
+  // Cart, Order Type, Discount, Customer & Loyalty State
   final List<CartItem> _cart = [];
+  String activeOrderType = 'Dine In'; // 'Dine In' | 'Delivery' | 'Pick Up' | 'Advance Order'
+  int activePaxCount = 2;
+  String assignedWaiterId = '';
+  String assignedWaiterName = '';
+  String deliveryAddress = '';
+  String deliveryRider = '';
+  int prepMinutes = 20;
+  DateTime? scheduledFor;
+  double advancePaidAmount = 0.0;
   bool includeServiceCharge = false;
   String discountType = 'none'; // 'none' | 'percent' | 'flat' | 'coupon'
   double discountInput = 0.0;
+  String discountReason = '';
+  String discountScope = 'All'; // 'All' or exact category name
+  bool isBogoActive = false;
   String? appliedCouponCode;
   String customerPhone = '';
   String customerName = '';
   int loyaltyPointsToRedeem = 0;
+  String? lastLockNotice;
 
-  // KOTs, Orders, Notifications
+  // KOTs, Orders, Held Orders, Notifications
   List<KOTTicket> _kots = [];
   List<BillOrder> _orders = [];
+  List<HeldOrder> _heldOrders = [];
   List<AppNotification> _notifications = [];
 
   StreamSubscription<List<Product>>? _prodSub;
@@ -479,10 +560,20 @@ class POSStore extends ChangeNotifier {
   List<CartItem> get cart => _cart;
   List<KOTTicket> get kots => _kots;
   List<BillOrder> get orders => _orders;
+  List<HeldOrder> get heldOrders => _heldOrders;
   List<BillOrder> get openOrders => _orders.where((o) => o.isOpen).toList();
+  List<BillOrder> get dueOrders => _orders.where((o) => o.isDue).toList();
   List<BillOrder> get settledOrders =>
       _orders.where((o) => !o.isOpen).toList();
-  List<AppNotification> get notifications => _notifications;
+  List<AppNotification> get notifications => visibleNotifications;
+  List<AppNotification> get visibleNotifications => _notifications
+      .where((n) => n.isVisibleTo(currentUser))
+      .toList();
+  List<AppNotification> get activeWaiterFoodAlerts => visibleNotifications
+      .where((n) =>
+          !n.isRead &&
+          (n.type == 'kot_ready' || n.type == 'kot_preparing'))
+      .toList();
   List<DailyExpenseItem> get expenses => _expenses;
   List<RawIngredient> get rawIngredients => _rawIngredients;
   List<Vendor> get vendors => _vendors;
@@ -491,7 +582,8 @@ class POSStore extends ChangeNotifier {
   List<PromoCoupon> get coupons => _coupons;
   List<TableReservation> get reservations => _reservations;
 
-  int get unreadNotifications => _notifications.where((n) => !n.isRead).length;
+  int get unreadNotifications =>
+      visibleNotifications.where((n) => !n.isRead).length;
   bool get isOnline => !_simulatedInternetDown && offlineSync.isOnline;
 
   SyncTransportMode get transportMode {
@@ -561,6 +653,142 @@ class POSStore extends ChangeNotifier {
     return null;
   }
 
+  String areaForTable(String table) {
+    final explicit = tableAreas[table]?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final lower = table.toLowerCase();
+    if (lower.startsWith('ac')) return 'AC Hall';
+    if (lower.contains('takeaway')) return 'Takeaway';
+    if (lower.startsWith('g')) return 'Garden';
+    return 'Main Hall';
+  }
+
+  List<String> get tableZones {
+    final seen = <String>{};
+    final zones = <String>[];
+    for (final t in restaurantTables) {
+      final a = areaForTable(t);
+      if (seen.add(a)) zones.add(a);
+    }
+    return zones;
+  }
+
+  List<String> tablesInZone(String zone) {
+    return restaurantTables.where((t) => areaForTable(t) == zone).toList();
+  }
+
+  bool canCurrentUserAccessTable(String table) {
+    final user = currentUser;
+    if (user == null) return false;
+    if (user.role == UserRole.admin ||
+        user.role == UserRole.superAdmin ||
+        user.role == UserRole.billing ||
+        user.role == UserRole.kitchen) {
+      return true;
+    }
+    return user.canAccessArea(areaForTable(table));
+  }
+
+  String waiterOwnerIdForTable(String table) {
+    final open = openOrderForTable(table);
+    return open?.waiterId.trim() ?? '';
+  }
+
+  String? waiterOwnerNameForTable(String table) {
+    final open = openOrderForTable(table);
+    if (open == null) return null;
+    final n = open.waiterName.trim();
+    if (n.isEmpty || n == 'Waiter' || n == 'QR Self-Order') return null;
+    return n;
+  }
+
+  /// Until a customer's bill on [table] is settled/paid, only the waiter who
+  /// opened that customer's order (or Admin / Billing Counter) may add/serve it.
+  bool isTableLockedByAnotherWaiter(String table) {
+    final user = currentUser;
+    if (user == null || user.role != UserRole.waiter) return false;
+    final open = openOrderForTable(table);
+    if (open == null || !open.isOpen) return false;
+    if (open.waiterId.trim().isNotEmpty) {
+      return open.waiterId.trim() != user.id;
+    }
+    final wName = open.waiterName.trim();
+    if (wName.isNotEmpty &&
+        wName != 'Waiter' &&
+        wName != 'Staff' &&
+        wName != 'QR Self-Order') {
+      return wName.toLowerCase() != user.name.trim().toLowerCase();
+    }
+    return false;
+  }
+
+  TableVisualStatus tableStatus(String table) {
+    final open = openOrderForTable(table);
+    if (open != null) {
+      if (open.isBillPrinted) return TableVisualStatus.printed;
+      final hasActiveKot = _kots.any(
+        (k) =>
+            k.orderId == open.id &&
+            (k.status == KOTStatus.pending || k.status == KOTStatus.preparing),
+      );
+      if (hasActiveKot) return TableVisualStatus.runningKot;
+      return TableVisualStatus.running;
+    }
+    final now = DateTime.now();
+    for (final o in _orders) {
+      if (o.tableNumber == table && o.isPaid) {
+        final dt = o.settledAt ?? o.createdAt;
+        final isToday =
+            dt.year == now.year && dt.month == now.month && dt.day == now.day;
+        if (isToday &&
+            now.difference(dt).inMinutes <= 15 &&
+            !_dismissedPaidTableKeys.contains('$table:${o.id}')) {
+          return TableVisualStatus.paid;
+        }
+        break;
+      }
+    }
+    return TableVisualStatus.blank;
+  }
+
+  void dismissPaidTableState(String table) {
+    for (final o in _orders) {
+      if (o.tableNumber == table && o.isPaid) {
+        _dismissedPaidTableKeys.add('$table:${o.id}');
+        break;
+      }
+    }
+    notifyListeners();
+  }
+
+  List<Product> customerPastFavorites(String phone) {
+    final clean = phone.trim();
+    if (clean.isEmpty) return const [];
+    final counts = <String, int>{};
+    for (final o in _orders) {
+      if (o.customerPhone.trim() == clean) {
+        for (final item in o.items) {
+          final pid = (item['productId'] ?? '').toString();
+          final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+          if (pid.isNotEmpty) {
+            counts[pid] = (counts[pid] ?? 0) + qty;
+          }
+        }
+      }
+    }
+    final rankedIds = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final result = <Product>[];
+    for (final entry in rankedIds) {
+      final p = _products.where((pr) => pr.id == entry.key).firstOrNull;
+      if (p != null) {
+        result.add(p);
+        if (result.length >= 6) break;
+      }
+    }
+    return result;
+  }
+
   CustomerProfile? findCustomerByPhone(String phone) {
     final clean = phone.trim();
     if (clean.isEmpty) return null;
@@ -573,11 +801,13 @@ class POSStore extends ChangeNotifier {
   List<String> get currentCategories => restaurantCategories;
   String get selectedCategory => _selectedCategory;
 
-  // Products filtered by Category, Search, & Dietary preference
+  // Products filtered by Category, Favorites, Search/ShortCode, & Dietary preference
   List<Product> get products {
     var list = List<Product>.from(_products);
 
-    if (_selectedCategory != 'All') {
+    if (_selectedCategory == 'Favorites') {
+      list = list.where((p) => p.isFavorite).toList();
+    } else if (_selectedCategory != 'All') {
       list = list.where((p) => p.category == _selectedCategory).toList();
     }
 
@@ -592,7 +822,8 @@ class POSStore extends ChangeNotifier {
       list = list
           .where((p) =>
               p.name.toLowerCase().contains(q) ||
-              p.category.toLowerCase().contains(q))
+              p.category.toLowerCase().contains(q) ||
+              p.shortCode.toLowerCase().contains(q))
           .toList();
     }
     return list;
@@ -604,22 +835,51 @@ class POSStore extends ChangeNotifier {
   double get cartSubtotal =>
       _cart.fold(0.0, (sum, item) => sum + (item.unitPrice * item.quantity));
 
+  double get cartEligibleDiscountSubtotal {
+    if (discountScope == 'All' || discountScope.trim().isEmpty) {
+      return cartSubtotal;
+    }
+    return _cart
+        .where((i) => i.product.category == discountScope)
+        .fold(0.0, (sum, i) => sum + (i.unitPrice * i.quantity));
+  }
+
+  double get cartBogoDiscountAmount {
+    if (!isBogoActive) return 0.0;
+    double bogo = 0.0;
+    for (final item in _cart) {
+      if (discountScope != 'All' &&
+          discountScope.trim().isNotEmpty &&
+          item.product.category != discountScope) {
+        continue;
+      }
+      final freeUnits = item.quantity ~/ 2;
+      if (freeUnits > 0) {
+        bogo += freeUnits * item.unitPrice;
+      }
+    }
+    return bogo;
+  }
+
   double get cartDiscountAmount {
     if (cartSubtotal <= 0) return 0.0;
-    double d = 0.0;
-    if (discountType == 'percent') {
-      d = cartSubtotal * (discountInput.clamp(0.0, 100.0) / 100.0);
-    } else if (discountType == 'flat') {
-      d = discountInput.clamp(0.0, cartSubtotal);
-    } else if (discountType == 'coupon' && appliedCouponCode != null) {
+    final eligible = cartEligibleDiscountSubtotal;
+    double d = cartBogoDiscountAmount;
+    if (discountType == 'percent' && eligible > 0) {
+      d += eligible * (discountInput.clamp(0.0, 100.0) / 100.0);
+    } else if (discountType == 'flat' && eligible > 0) {
+      d += discountInput.clamp(0.0, eligible);
+    } else if (discountType == 'coupon' &&
+        appliedCouponCode != null &&
+        eligible > 0) {
       final matches = _coupons.where(
           (c) => c.code.toUpperCase() == appliedCouponCode!.toUpperCase());
       if (matches.isNotEmpty) {
         final coupon = matches.first;
         if (coupon.isActive && cartSubtotal >= coupon.minOrderAmount) {
-          d = coupon.type == 'percent'
-              ? cartSubtotal * (coupon.value.clamp(0.0, 100.0) / 100.0)
-              : coupon.value;
+          d += coupon.type == 'percent'
+              ? eligible * (coupon.value.clamp(0.0, 100.0) / 100.0)
+              : coupon.value.clamp(0.0, eligible);
         }
       }
     }
@@ -630,18 +890,24 @@ class POSStore extends ChangeNotifier {
 
   String get cartDiscountLabel {
     if (cartDiscountAmount <= 0) return '';
+    final parts = <String>[];
+    if (isBogoActive && cartBogoDiscountAmount > 0) {
+      parts.add('BOGO');
+    }
     if (discountType == 'coupon' && appliedCouponCode != null) {
-      return loyaltyPointsToRedeem > 0
-          ? '$appliedCouponCode + $loyaltyPointsToRedeem pts'
-          : 'Coupon $appliedCouponCode';
+      parts.add('Coupon $appliedCouponCode');
+    } else if (discountType == 'percent') {
+      parts.add('${discountInput.toStringAsFixed(0)}% Off');
+    } else if (discountType == 'flat') {
+      parts.add('Flat Off');
     }
-    if (discountType == 'percent') {
-      return '${discountInput.toStringAsFixed(0)}% Off';
+    if (discountScope != 'All' && discountScope.trim().isNotEmpty) {
+      parts.add('($discountScope)');
     }
-    if (loyaltyPointsToRedeem > 0 && discountType == 'none') {
-      return '$loyaltyPointsToRedeem Loyalty Pts';
+    if (loyaltyPointsToRedeem > 0) {
+      parts.add('$loyaltyPointsToRedeem Pts');
     }
-    return 'Discount';
+    return parts.isEmpty ? 'Discount' : parts.join(' + ');
   }
 
   double get cartNetTaxable =>
@@ -685,12 +951,18 @@ class POSStore extends ChangeNotifier {
         dt.year == now.year && dt.month == now.month && dt.day == now.day;
 
     final paid = settledOrders
-        .where((o) => isToday(o.settledAt ?? o.createdAt))
+        .where((o) =>
+            o.isPaid &&
+            !o.isComplimentary &&
+            isToday(o.settledAt ?? o.createdAt))
         .toList();
+    final compToday = settledOrders
+        .where((o) => o.isComplimentary && isToday(o.settledAt ?? o.createdAt))
+        .fold<double>(0.0, (s, o) => s + o.subtotal);
     final todayExpenses =
         _expenses.where((e) => isToday(e.createdAt)).toList();
 
-    if (paid.isEmpty) {
+    if (paid.isEmpty && compToday <= 0) {
       return DailySettlementSheet(
         date: now,
         openingBalance: 15000.00,
@@ -715,7 +987,9 @@ class POSStore extends ChangeNotifier {
     double upi = 0.0;
 
     for (final o in paid) {
-      final isTakeaway = o.tableNumber.toLowerCase().contains('takeaway');
+      final isTakeaway = o.tableNumber.toLowerCase().contains('takeaway') ||
+          o.orderType == 'Pick Up' ||
+          o.orderType == 'Delivery';
       discounts += o.discountAmount;
       taxAndService += o.cgst + o.sgst + o.serviceCharge;
 
@@ -754,7 +1028,12 @@ class POSStore extends ChangeNotifier {
         }
       }
 
-      if (o.paymentMethod.contains('Card')) {
+      if (o.paymentBreakdown.isNotEmpty) {
+        o.paymentBreakdown.forEach((mode, amt) {
+          if (mode.contains('Card')) card += amt;
+          if (mode.contains('UPI')) upi += amt;
+        });
+      } else if (o.paymentMethod.contains('Card')) {
         card += o.total;
       } else if (o.paymentMethod.contains('UPI')) {
         upi += o.total;
@@ -771,7 +1050,7 @@ class POSStore extends ChangeNotifier {
       taxAndServiceCollected: taxAndService,
       cardReceived: card,
       gpayReceived: upi,
-      complimentaryNC: 0.00,
+      complimentaryNC: compToday,
       expenses: todayExpenses,
     );
   }
@@ -795,7 +1074,9 @@ class POSStore extends ChangeNotifier {
     }
 
     final scopedOrders = _orders.where((o) => inRange(o.createdAt)).toList();
-    final paid = scopedOrders.where((o) => !o.isOpen).toList();
+    final paid = scopedOrders.where((o) => o.isPaid).toList();
+    final dueScoped = scopedOrders.where((o) => o.isDue).toList();
+    final returnedScoped = scopedOrders.where((o) => o.isReturned).toList();
     final scopedPurchases =
         _purchaseOrders.where((p) => inRange(p.createdAt)).toList();
 
@@ -807,19 +1088,46 @@ class POSStore extends ChangeNotifier {
     double svc = 0;
     double dineIn = 0;
     double takeaway = 0;
+    double deliveryRev = 0;
+    double pickupRev = 0;
+    double advanceRev = 0;
+    double qrRev = 0;
     double vegRev = 0;
     double nonVegRev = 0;
     double upi = 0;
     double cash = 0;
     double card = 0;
     double split = 0;
+    double compTotal = 0;
+    int compCount = 0;
+    int reprintedCount = 0;
+    int modifiedCount = 0;
+    int totalTurnaroundMins = 0;
+    int turnaroundSamples = 0;
 
     final Map<String, DishSalesStat> dishMap = {};
     final Map<String, ({int units, double revenue})> catMap = {};
     final Map<String, ({int count, double revenue})> tableMap = {};
     final Map<String, ({int count, double revenue})> staffMap = {};
 
+    for (final o in scopedOrders) {
+      if (o.billPrintCount > 1) reprintedCount += (o.billPrintCount - 1);
+      if (o.isModified) modifiedCount += 1;
+    }
+
     for (final o in paid) {
+      if (o.isComplimentary) {
+        compCount += 1;
+        compTotal += o.subtotal;
+      }
+      if (o.settledAt != null && o.orderType == 'Dine In') {
+        final mins = o.settledAt!.difference(o.createdAt).inMinutes;
+        if (mins >= 0 && mins <= 480) {
+          totalTurnaroundMins += mins;
+          turnaroundSamples += 1;
+        }
+      }
+
       gross += o.total;
       net += (o.subtotal - o.discountAmount).clamp(0.0, o.subtotal);
       discounts += o.discountAmount;
@@ -827,21 +1135,46 @@ class POSStore extends ChangeNotifier {
       sgst += o.sgst;
       svc += o.serviceCharge;
 
-      if (o.tableNumber.toLowerCase().contains('takeaway')) {
+      final isTakeawayTable = o.tableNumber.toLowerCase().contains('takeaway');
+      if (o.orderType == 'Delivery') {
+        deliveryRev += o.total;
         takeaway += o.total;
+      } else if (o.orderType == 'Pick Up' || isTakeawayTable) {
+        pickupRev += o.total;
+        takeaway += o.total;
+      } else if (o.orderType == 'Advance Order') {
+        advanceRev += o.total;
       } else {
         dineIn += o.total;
       }
-
-      if (o.paymentMethod.contains('Split')) {
-        split += o.total;
+      if (o.waiterName.contains('QR') ||
+          _kots.any((k) => k.orderId == o.id && k.orderSource == 'QR Self-Order')) {
+        qrRev += o.total;
       }
-      if (o.paymentMethod.contains('UPI')) {
-        upi += o.total;
-      } else if (o.paymentMethod.contains('Card')) {
-        card += o.total;
-      } else if (o.paymentMethod.contains('Cash')) {
-        cash += o.total;
+
+      if (o.paymentBreakdown.isNotEmpty) {
+        split += o.total;
+        o.paymentBreakdown.forEach((mode, amt) {
+          if (mode.contains('UPI')) {
+            upi += amt;
+          } else if (mode.contains('Card')) {
+            card += amt;
+          } else if (mode.contains('Cash')) {
+            cash += amt;
+          }
+        });
+      } else {
+        if (o.paymentMethod.contains('Split') ||
+            o.paymentMethod.contains('Part')) {
+          split += o.total;
+        }
+        if (o.paymentMethod.contains('UPI')) {
+          upi += o.total;
+        } else if (o.paymentMethod.contains('Card')) {
+          card += o.total;
+        } else if (o.paymentMethod.contains('Cash')) {
+          cash += o.total;
+        }
       }
 
       final tPrev = tableMap[o.tableNumber];
@@ -1113,6 +1446,22 @@ class POSStore extends ChangeNotifier {
       averageOrderValue: paid.isNotEmpty ? gross / paid.length : 0.0,
       dineInRevenue: dineIn,
       takeawayRevenue: takeaway,
+      deliveryRevenue: deliveryRev,
+      pickupRevenue: pickupRev,
+      advanceRevenue: advanceRev,
+      qrRevenue: qrRev,
+      duePendingTotal: dueScoped.fold(0.0, (s, o) => s + o.dueAmount),
+      dueOrdersCount: dueScoped.length,
+      returnsTotal: returnedScoped.fold(0.0, (s, o) => s + o.refundAmount),
+      returnedOrdersCount: returnedScoped.length,
+      complimentaryTotal: compTotal,
+      complimentaryOrdersCount: compCount,
+      reprintedBillsCount: reprintedCount,
+      modifiedBillsCount: modifiedCount,
+      cancelledKotsCount: _cancelledKotsCount,
+      avgTurnaroundMinutes: turnaroundSamples > 0
+          ? (totalTurnaroundMins / turnaroundSamples).round()
+          : 0,
       vegRevenue: vegRev,
       nonVegRevenue: nonVegRev,
       upiTotal: upi,
@@ -1243,6 +1592,19 @@ class POSStore extends ChangeNotifier {
     _orders = offlineSync.loadOrders().map(_sanitizeOrder).toList();
     _kots = offlineSync.loadKOTs();
     _notifications = offlineSync.loadNotifications();
+    final savedAreas = offlineSync.loadTableAreas();
+    if (savedAreas != null && savedAreas.isNotEmpty) {
+      tableAreas = {...tableAreas, ...savedAreas};
+    } else {
+      await offlineSync.saveTableAreas(tableAreas);
+    }
+    final savedHeld = offlineSync.loadHeldOrders();
+    if (savedHeld != null) _heldOrders = savedHeld;
+    final savedRiders = offlineSync.loadDeliveryRiders();
+    if (savedRiders != null && savedRiders.isNotEmpty) {
+      deliveryRiders = savedRiders;
+    }
+    _cancelledKotsCount = offlineSync.loadCancelledKotsCount();
 
     final savedLanToken = offlineSync.loadLanAuthToken();
     localSync.setAuthToken(savedLanToken);
@@ -1416,7 +1778,11 @@ class POSStore extends ChangeNotifier {
         'kots': _kots.map((e) => e.toMap()).toList(),
         'notifications': _notifications.map((e) => e.toMap()).toList(),
         'tables': restaurantTables,
+        'tableAreas': tableAreas,
         'categories': restaurantCategories,
+        'heldOrders': _heldOrders.map((e) => e.toMap()).toList(),
+        'deliveryRiders': deliveryRiders,
+        'cancelledKotsCount': _cancelledKotsCount,
         'expenses': _expenses.map((e) => e.toMap()).toList(),
         'staff': staffAccounts
             .where((u) => !u.role.isHidden)
@@ -1478,11 +1844,35 @@ class POSStore extends ChangeNotifier {
         }
         if (isInitialized) await offlineSync.saveTables(restaurantTables);
       }
+      if (data['tableAreas'] is Map) {
+        tableAreas = (data['tableAreas'] as Map)
+            .map((k, v) => MapEntry(k.toString(), v.toString()));
+        if (isInitialized) await offlineSync.saveTableAreas(tableAreas);
+      }
       if (data['categories'] is List) {
         restaurantCategories =
             (data['categories'] as List).map((e) => e.toString()).toList();
         if (isInitialized) {
           await offlineSync.saveCategories(restaurantCategories);
+        }
+      }
+      if (data['heldOrders'] is List) {
+        _heldOrders = (data['heldOrders'] as List)
+            .map((e) => HeldOrder.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        if (isInitialized) await offlineSync.saveHeldOrders(_heldOrders);
+      }
+      if (data['deliveryRiders'] is List) {
+        deliveryRiders =
+            (data['deliveryRiders'] as List).map((e) => e.toString()).toList();
+        if (isInitialized) {
+          await offlineSync.saveDeliveryRiders(deliveryRiders);
+        }
+      }
+      if (data['cancelledKotsCount'] is num) {
+        _cancelledKotsCount = (data['cancelledKotsCount'] as num).toInt();
+        if (isInitialized) {
+          await offlineSync.saveCancelledKotsCount(_cancelledKotsCount);
         }
       }
       if (data['expenses'] is List) {
@@ -1503,6 +1893,7 @@ class POSStore extends ChangeNotifier {
                 role: u.role,
                 pinSalt: u.pinSalt,
                 pinHash: u.pinHash,
+                allowedAreas: u.allowedAreas,
               );
             })
             .where((u) => !u.role.isHidden)
@@ -1904,37 +2295,101 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setTable(String table) {
-    if (!_canOrder) return;
+  bool setTable(String table) {
+    if (!_canOrder) return false;
+    if (!canCurrentUserAccessTable(table)) {
+      lastLockNotice =
+          'Your staff profile is restricted from ${areaForTable(table)}.';
+      notifyListeners();
+      return false;
+    }
+    if (isTableLockedByAnotherWaiter(table)) {
+      final owner = waiterOwnerNameForTable(table) ?? 'another waiter';
+      lastLockNotice =
+          '$table is serving $owner\'s customer until that bill is paid.';
+      notifyListeners();
+      return false;
+    }
+    lastLockNotice = null;
     activeTable = table;
+    if (table.toLowerCase().contains('takeaway')) {
+      activeOrderType = 'Pick Up';
+    } else if (activeOrderType == 'Pick Up' &&
+        !table.toLowerCase().contains('takeaway')) {
+      activeOrderType = 'Dine In';
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void clearLockNotice() {
+    lastLockNotice = null;
     notifyListeners();
   }
 
   /// Selects an existing running table order so new/forgotten dishes append to it.
-  void selectExistingCustomerOnTable(String table) {
-    if (!_canOrder) return;
+  bool selectExistingCustomerOnTable(String table) {
+    if (!_canOrder) return false;
+    if (!canCurrentUserAccessTable(table)) {
+      lastLockNotice =
+          'Your staff profile is restricted from ${areaForTable(table)}.';
+      notifyListeners();
+      return false;
+    }
+    if (isTableLockedByAnotherWaiter(table)) {
+      final owner = waiterOwnerNameForTable(table) ?? 'another waiter';
+      lastLockNotice =
+          '$table is locked to $owner until the customer\'s bill is paid.';
+      notifyListeners();
+      return false;
+    }
+    lastLockNotice = null;
     activeTable = table;
     _cart.clear();
     clearOrderExtras();
     final existing = openOrderForTable(table);
-    if (existing != null &&
-        (existing.customerName.isNotEmpty ||
-            existing.customerPhone.isNotEmpty)) {
-      customerName = existing.customerName;
-      customerPhone = existing.customerPhone;
+    if (existing != null) {
+      activeOrderType = existing.orderType;
+      activePaxCount = existing.paxCount;
+      assignedWaiterId = existing.waiterId;
+      assignedWaiterName = existing.waiterName;
+      deliveryAddress = existing.deliveryAddress;
+      deliveryRider = existing.deliveryRider;
+      prepMinutes = existing.prepMinutes > 0 ? existing.prepMinutes : 20;
+      scheduledFor = existing.scheduledFor;
+      advancePaidAmount = existing.advancePaidAmount;
+      if (existing.customerName.isNotEmpty || existing.customerPhone.isNotEmpty) {
+        customerName = existing.customerName;
+        customerPhone = existing.customerPhone;
+      }
     }
     notifyListeners();
+    return true;
   }
 
   /// Starts a fresh order for a new customer on [baseTable].
-  /// If [baseTable] already has an active running customer, allocates a
-  /// separate guest slot such as `Table 1 (Guest 2)` so bills remain separate.
-  String startNewCustomerOnTable(
+  /// If [baseTable] already has an active running customer owned by another waiter,
+  /// blocks another waiter until that customer's bill is paid.
+  String? startNewCustomerOnTable(
     String baseTable, {
     String guestName = '',
     String guestPhone = '',
   }) {
-    if (!_canOrder) return activeTable;
+    if (!_canOrder) return null;
+    if (!canCurrentUserAccessTable(baseTable)) {
+      lastLockNotice =
+          'Your staff profile is restricted from ${areaForTable(baseTable)}.';
+      notifyListeners();
+      return null;
+    }
+    if (isTableLockedByAnotherWaiter(baseTable)) {
+      final owner = waiterOwnerNameForTable(baseTable) ?? 'another waiter';
+      lastLockNotice =
+          '$baseTable is assigned to $owner until their customer bill is paid.';
+      notifyListeners();
+      return null;
+    }
+    lastLockNotice = null;
     String target = baseTable;
     if (openOrderForTable(baseTable) != null) {
       var guestNum = 2;
@@ -1952,6 +2407,147 @@ class POSStore extends ChangeNotifier {
     return target;
   }
 
+  void setOrderType(String orderType) {
+    if (!_canOrder && !_canSettle) return;
+    activeOrderType = orderType;
+    notifyListeners();
+  }
+
+  void setPaxCount(int pax) {
+    if (!_canOrder && !_canSettle) return;
+    activePaxCount = pax.clamp(1, 30);
+    notifyListeners();
+  }
+
+  void setAssignedWaiter(AppUser? waiter) {
+    if (!_canOrder && !_canSettle) return;
+    assignedWaiterId = waiter?.id ?? '';
+    assignedWaiterName = waiter?.name ?? '';
+    notifyListeners();
+  }
+
+  void setDeliveryDetails({
+    String? address,
+    String? rider,
+    int? prepMins,
+  }) {
+    if (!_canOrder && !_canSettle) return;
+    if (address != null) deliveryAddress = address.trim();
+    if (rider != null) deliveryRider = rider.trim();
+    if (prepMins != null) prepMinutes = prepMins.clamp(5, 240);
+    notifyListeners();
+  }
+
+  void setAdvanceDetails({
+    DateTime? when,
+    double? advanceAmount,
+  }) {
+    if (!_canOrder && !_canSettle) return;
+    if (when != null) scheduledFor = when;
+    if (advanceAmount != null) advancePaidAmount = advanceAmount.clamp(0.0, 100000.0);
+    notifyListeners();
+  }
+
+  /// Looks up a dish by exact [shortCode]. Adds directly to cart if no variants/addons
+  /// are required, or returns the product so UI can open its modifier picker.
+  ({Product? product, bool addedDirectly}) addByShortCode(String rawCode) {
+    final code = rawCode.trim().toLowerCase();
+    if (!_canOrder || code.isEmpty) {
+      return (product: null, addedDirectly: false);
+    }
+    final match = _products
+        .where((p) => p.shortCode.trim().toLowerCase() == code)
+        .firstOrNull;
+    if (match == null) return (product: null, addedDirectly: false);
+    if (match.stockLeft <= 0) return (product: match, addedDirectly: false);
+    if (match.hasModifiers) return (product: match, addedDirectly: false);
+    addToCart(match);
+    return (product: match, addedDirectly: true);
+  }
+
+  Future<HeldOrder?> holdCurrentCart({String note = ''}) async {
+    if (!_canOrder || _cart.isEmpty) return null;
+    final held = HeldOrder(
+      id: 'HLD-${_uuid.v4().substring(0, 4).toUpperCase()}',
+      tableNumber: activeTable,
+      orderType: activeOrderType,
+      paxCount: activePaxCount,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      waiterId: assignedWaiterId.isNotEmpty
+          ? assignedWaiterId
+          : (currentUser?.id ?? ''),
+      waiterName: assignedWaiterName.isNotEmpty
+          ? assignedWaiterName
+          : _actorDisplayName,
+      note: note.trim(),
+      items: _cart.map((e) => e.toMap()).toList(),
+      heldAt: DateTime.now(),
+    );
+    _heldOrders = [held, ..._heldOrders];
+    _cart.clear();
+    clearOrderExtras();
+    if (isInitialized) await offlineSync.saveHeldOrders(_heldOrders);
+    notifyListeners();
+    return held;
+  }
+
+  Future<bool> resumeHeldOrder(String heldId) async {
+    if (!_canOrder) return false;
+    final idx = _heldOrders.indexWhere((h) => h.id == heldId);
+    if (idx < 0) return false;
+    final held = _heldOrders[idx];
+    if (isTableLockedByAnotherWaiter(held.tableNumber)) {
+      final owner = waiterOwnerNameForTable(held.tableNumber) ?? 'another waiter';
+      lastLockNotice =
+          '${held.tableNumber} is assigned to $owner until that bill is paid.';
+      notifyListeners();
+      return false;
+    }
+    activeTable = held.tableNumber;
+    activeOrderType = held.orderType;
+    activePaxCount = held.paxCount;
+    customerName = held.customerName;
+    customerPhone = held.customerPhone;
+    assignedWaiterId = held.waiterId;
+    assignedWaiterName = held.waiterName;
+    _cart.clear();
+    for (final m in held.items) {
+      final pid = (m['productId'] ?? '').toString();
+      final prod = _products.where((p) => p.id == pid).firstOrNull;
+      if (prod != null) {
+        ProductVariant? variant;
+        final vName = m['variant']?.toString();
+        if (vName != null && vName.isNotEmpty) {
+          variant = prod.variants.where((v) => v.name == vName).firstOrNull;
+        }
+        final addonNames = (m['addons'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toSet();
+        final addons = prod.addons
+            .where((a) => addonNames.contains(a.name))
+            .toList();
+        _cart.add(CartItem(
+          product: prod,
+          selectedVariant: variant,
+          selectedAddons: addons,
+          kitchenNote: m['note']?.toString() ?? '',
+          quantity: (m['quantity'] as num?)?.toInt() ?? 1,
+        ));
+      }
+    }
+    _heldOrders = _heldOrders.where((h) => h.id != heldId).toList();
+    if (isInitialized) await offlineSync.saveHeldOrders(_heldOrders);
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> discardHeldOrder(String heldId) async {
+    _heldOrders = _heldOrders.where((h) => h.id != heldId).toList();
+    if (isInitialized) await offlineSync.saveHeldOrders(_heldOrders);
+    notifyListeners();
+  }
+
   void toggleServiceCharge(bool val) {
     if (!_canOrder && !_canSettle) return;
     includeServiceCharge = val;
@@ -1962,11 +2558,23 @@ class POSStore extends ChangeNotifier {
     required String type,
     double value = 0.0,
     String? couponCode,
+    String? reason,
+    String? scope,
+    bool? bogo,
   }) {
     if (!_canApplyOffers) return;
     discountType = type;
     discountInput = value;
     appliedCouponCode = couponCode;
+    if (reason != null) discountReason = reason.trim();
+    if (scope != null) discountScope = scope.trim().isEmpty ? 'All' : scope.trim();
+    if (bogo != null) isBogoActive = bogo;
+    notifyListeners();
+  }
+
+  void toggleBogoOffer(bool enabled) {
+    if (!_canApplyOffers) return;
+    isBogoActive = enabled;
     notifyListeners();
   }
 
@@ -2002,12 +2610,27 @@ class POSStore extends ChangeNotifier {
   }
 
   void clearOrderExtras() {
+    activePaxCount = 2;
+    deliveryAddress = '';
+    deliveryRider = '';
+    scheduledFor = null;
+    advancePaidAmount = 0.0;
     discountType = 'none';
     discountInput = 0.0;
+    discountReason = '';
+    discountScope = 'All';
+    isBogoActive = false;
     appliedCouponCode = null;
     customerName = '';
     customerPhone = '';
     loyaltyPointsToRedeem = 0;
+    if (currentUser?.role == UserRole.waiter) {
+      assignedWaiterId = currentUser!.id;
+      assignedWaiterName = currentUser!.name;
+    } else {
+      assignedWaiterId = '';
+      assignedWaiterName = '';
+    }
     notifyListeners();
   }
 
@@ -2290,12 +2913,14 @@ class POSStore extends ChangeNotifier {
 
   /// Waiter / POS sends current cart to Kitchen as a running Open Table Order.
   Future<BillOrder?> sendTableOrderToKitchen({
-    String orderSource = 'Dine-In',
+    String? orderSource,
   }) async {
+    final source = orderSource ??
+        (activeOrderType == 'Dine In' ? 'Dine-In' : activeOrderType);
     return addItemsToTableOrder(
       tableNumber: activeTable,
       items: List<CartItem>.from(_cart),
-      orderSource: orderSource,
+      orderSource: source,
       clearActiveCart: true,
     );
   }
@@ -2311,6 +2936,14 @@ class POSStore extends ChangeNotifier {
     bool clearActiveCart = false,
   }) async {
     if (!_canOrder || items.isEmpty || _isSendingKot) return null;
+    if (orderSource != 'QR Self-Order' &&
+        isTableLockedByAnotherWaiter(tableNumber)) {
+      final owner = waiterOwnerNameForTable(tableNumber) ?? 'another waiter';
+      lastLockNotice =
+          '$tableNumber is currently serving $owner\'s customer until that bill is paid.';
+      notifyListeners();
+      return null;
+    }
     _isSendingKot = true;
     try {
       lastSyncError = null;
@@ -2323,14 +2956,32 @@ class POSStore extends ChangeNotifier {
       final addedSubtotal = items.fold<double>(
           0.0, (sum, i) => sum + (i.unitPrice * i.quantity));
 
+      final effectiveWaiterId = existingOpen != null &&
+              existingOpen.waiterId.trim().isNotEmpty
+          ? existingOpen.waiterId
+          : (assignedWaiterId.isNotEmpty
+              ? assignedWaiterId
+              : (orderSource == 'QR Self-Order'
+                  ? ''
+                  : (currentUser?.id ?? '')));
+      final effectiveWaiterName = existingOpen != null &&
+              existingOpen.waiterName.trim().isNotEmpty &&
+              existingOpen.waiterName != 'Waiter' &&
+              existingOpen.waiterName != 'QR Self-Order'
+          ? existingOpen.waiterName
+          : (assignedWaiterName.isNotEmpty
+              ? assignedWaiterName
+              : (orderSource == 'QR Self-Order'
+                  ? 'QR Self-Order'
+                  : _actorDisplayName));
+
       final kot = KOTTicket(
         id: 'KOT-K-${_uuid.v4().substring(0, 4).toUpperCase()}',
         orderId: orderId,
         tableNumber: tableNumber,
         destination: 'KITCHEN',
-        waiterName: orderSource == 'QR Self-Order'
-            ? 'QR Self-Order'
-            : _actorDisplayName,
+        waiterId: effectiveWaiterId,
+        waiterName: effectiveWaiterName,
         orderSource: orderSource,
         items: prep.kitchenItems,
         createdAt: now,
@@ -2374,20 +3025,41 @@ class POSStore extends ChangeNotifier {
             : 0.0;
         targetOrder = existingOpen.copyWith(
           items: mergedItems,
+          orderType: clearActiveCart ? activeOrderType : existingOpen.orderType,
+          paxCount: clearActiveCart ? activePaxCount : existingOpen.paxCount,
           subtotal: nextSubtotal,
           discountAmount: nextDiscount,
           discountLabel: (clearActiveCart && cartDiscountLabel.isNotEmpty)
               ? cartDiscountLabel
               : existingOpen.discountLabel,
+          discountReason: (clearActiveCart && discountReason.isNotEmpty)
+              ? discountReason
+              : existingOpen.discountReason,
+          discountScope: (clearActiveCart && discountScope != 'All')
+              ? discountScope
+              : existingOpen.discountScope,
           cgst: nextCgst,
           sgst: nextSgst,
           serviceCharge: nextSvc,
           total: nextNet + nextCgst + nextSgst + nextSvc,
-          waiterName: _actorDisplayName,
+          waiterId: effectiveWaiterId,
+          waiterName: effectiveWaiterName,
           customerName:
               effName.isNotEmpty ? effName : existingOpen.customerName,
           customerPhone:
               effPhone.isNotEmpty ? effPhone : existingOpen.customerPhone,
+          deliveryAddress: (clearActiveCart && deliveryAddress.isNotEmpty)
+              ? deliveryAddress
+              : existingOpen.deliveryAddress,
+          deliveryRider: (clearActiveCart && deliveryRider.isNotEmpty)
+              ? deliveryRider
+              : existingOpen.deliveryRider,
+          prepMinutes: clearActiveCart ? prepMinutes : existingOpen.prepMinutes,
+          scheduledFor: scheduledFor ?? existingOpen.scheduledFor,
+          advancePaidAmount: advancePaidAmount > 0
+              ? advancePaidAmount
+              : existingOpen.advancePaidAmount,
+          isModified: existingOpen.isBillPrinted ? true : existingOpen.isModified,
           syncedToFirebase: firebase.isConnected,
         );
       } else {
@@ -2401,10 +3073,16 @@ class POSStore extends ChangeNotifier {
           id: orderId,
           section: 'restaurant',
           tableNumber: tableNumber,
+          orderType: clearActiveCart
+              ? activeOrderType
+              : (orderSource == 'QR Self-Order' ? 'Dine In' : 'Dine In'),
+          paxCount: clearActiveCart ? activePaxCount : 2,
           items: items.map((e) => e.toMap()).toList(),
           subtotal: addedSubtotal,
           discountAmount: disc,
           discountLabel: clearActiveCart ? cartDiscountLabel : '',
+          discountReason: clearActiveCart ? discountReason : '',
+          discountScope: clearActiveCart ? discountScope : 'All',
           cgst: cgst,
           sgst: sgst,
           serviceCharge: svc,
@@ -2412,11 +3090,15 @@ class POSStore extends ChangeNotifier {
           paymentMethod: 'Open',
           splitSummary: 'Running Table',
           cashierName: 'Pending Counter',
-          waiterName: orderSource == 'QR Self-Order'
-              ? 'QR Self-Order'
-              : _actorDisplayName,
+          waiterId: effectiveWaiterId,
+          waiterName: effectiveWaiterName,
           customerName: effName,
           customerPhone: effPhone,
+          deliveryAddress: clearActiveCart ? deliveryAddress : '',
+          deliveryRider: clearActiveCart ? deliveryRider : '',
+          prepMinutes: clearActiveCart ? prepMinutes : 0,
+          scheduledFor: clearActiveCart ? scheduledFor : null,
+          advancePaidAmount: clearActiveCart ? advancePaidAmount : 0.0,
           loyaltyPointsRedeemed: clearActiveCart ? loyaltyPointsToRedeem : 0,
           status: 'open',
           createdAt: now,
@@ -2546,8 +3228,13 @@ class POSStore extends ChangeNotifier {
     String orderId, {
     required String paymentMethod,
     String splitSummary = 'Full Bill',
+    Map<String, double>? paymentBreakdown,
+    bool isDue = false,
+    bool isComplimentary = false,
+    String complimentaryReason = '',
     double extraDiscountAmount = 0.0,
     String extraDiscountLabel = '',
+    String extraDiscountReason = '',
     String? overrideCustomerName,
     String? overrideCustomerPhone,
     int redeemPoints = 0,
@@ -2557,33 +3244,65 @@ class POSStore extends ChangeNotifier {
     if (idx < 0) return null;
 
     final current = _orders[idx];
-    final totalDiscount =
-        (current.discountAmount + extraDiscountAmount + redeemPoints)
-            .clamp(0.0, current.subtotal);
-    final netTaxable = (current.subtotal - totalDiscount).clamp(0.0, current.subtotal);
-    final nextCgst = netTaxable * 0.025;
-    final nextSgst = netTaxable * 0.025;
-    final nextSvc = current.serviceCharge > 0 ? netTaxable * 0.05 : 0.0;
-    final nextTotal = netTaxable + nextCgst + nextSgst + nextSvc;
-
     final cPhone =
         (overrideCustomerPhone ?? current.customerPhone).trim();
     final cName = (overrideCustomerName ?? current.customerName).trim();
-    final pointsEarned =
-        cPhone.isNotEmpty ? (nextTotal / 100).floor() : 0;
+    if (isDue && (cName.isEmpty || cPhone.isEmpty)) return null;
+
+    final totalDiscount = isComplimentary
+        ? current.subtotal
+        : (current.discountAmount + extraDiscountAmount + redeemPoints)
+            .clamp(0.0, current.subtotal);
+    final netTaxable = isComplimentary
+        ? 0.0
+        : (current.subtotal - totalDiscount).clamp(0.0, current.subtotal);
+    final nextCgst = netTaxable * 0.025;
+    final nextSgst = netTaxable * 0.025;
+    final nextSvc = (!isComplimentary && current.serviceCharge > 0)
+        ? netTaxable * 0.05
+        : 0.0;
+    final nextTotal =
+        isComplimentary ? 0.0 : netTaxable + nextCgst + nextSgst + nextSvc;
+
+    final pointsEarned = (!isDue && !isComplimentary && cPhone.isNotEmpty)
+        ? (nextTotal / 100).floor()
+        : 0;
+    final effectiveBreakdown = paymentBreakdown ??
+        (isComplimentary
+            ? const <String, double>{}
+            : {paymentMethod: nextTotal});
+    final effectiveDue = isDue
+        ? (nextTotal - current.advancePaidAmount).clamp(0.0, nextTotal)
+        : 0.0;
 
     final settled = current.copyWith(
       discountAmount: totalDiscount,
-      discountLabel: extraDiscountLabel.isNotEmpty
-          ? extraDiscountLabel
-          : current.discountLabel,
+      discountLabel: isComplimentary
+          ? 'Complimentary'
+          : (extraDiscountLabel.isNotEmpty
+              ? extraDiscountLabel
+              : current.discountLabel),
+      discountReason: isComplimentary && complimentaryReason.isNotEmpty
+          ? complimentaryReason.trim()
+          : (extraDiscountReason.isNotEmpty
+              ? extraDiscountReason.trim()
+              : current.discountReason),
       cgst: nextCgst,
       sgst: nextSgst,
       serviceCharge: nextSvc,
       total: nextTotal,
-      status: 'paid',
-      paymentMethod: paymentMethod,
-      splitSummary: splitSummary,
+      status: isDue ? 'due' : 'paid',
+      paymentMethod: isComplimentary
+          ? 'Complimentary'
+          : (isDue ? 'Due' : paymentMethod),
+      splitSummary: isComplimentary
+          ? (complimentaryReason.trim().isNotEmpty
+              ? 'Complimentary: ${complimentaryReason.trim()}'
+              : 'Complimentary (Waived Off)')
+          : (isDue ? 'Credit / Pay Later' : splitSummary),
+      paymentBreakdown: effectiveBreakdown,
+      dueAmount: effectiveDue,
+      isComplimentary: isComplimentary,
       cashierName: _actorDisplayName,
       customerName: cName,
       customerPhone: cPhone,
@@ -2597,7 +3316,7 @@ class POSStore extends ChangeNotifier {
     settled.syncedToFirebase = synced;
 
     _orders[idx] = settled;
-    if (cPhone.isNotEmpty) {
+    if (cPhone.isNotEmpty && !isDue && !isComplimentary) {
       await _recordCustomerVisit(
         name: cName.isEmpty ? 'Guest' : cName,
         phone: cPhone,
@@ -2616,8 +3335,16 @@ class POSStore extends ChangeNotifier {
   Future<BillOrder?> processCheckout({
     required String paymentMethod,
     String splitSummary = 'Full Bill',
+    Map<String, double>? paymentBreakdown,
+    bool isDue = false,
+    bool isComplimentary = false,
+    String complimentaryReason = '',
   }) async {
     if (!_canSettle || _cart.isEmpty) return null;
+    if (isDue &&
+        (customerName.trim().isEmpty || customerPhone.trim().isEmpty)) {
+      return null;
+    }
 
     lastSyncError = null;
     final orderId = 'DHR-${_uuid.v4().substring(0, 5).toUpperCase()}';
@@ -2625,6 +3352,12 @@ class POSStore extends ChangeNotifier {
 
     final prep = _prepareCartDeductions(now);
     final tableUsed = activeTable;
+    final effWaiterId = assignedWaiterId.isNotEmpty
+        ? assignedWaiterId
+        : (currentUser?.id ?? '');
+    final effWaiterName = assignedWaiterName.isNotEmpty
+        ? assignedWaiterName
+        : _actorDisplayName;
 
     final List<KOTTicket> generatedKots = [
       KOTTicket(
@@ -2632,39 +3365,70 @@ class POSStore extends ChangeNotifier {
         orderId: orderId,
         tableNumber: tableUsed,
         destination: 'KITCHEN',
-        waiterName: _actorDisplayName,
-        orderSource:
-            tableUsed.toLowerCase().contains('takeaway') ? 'Takeaway' : 'Dine-In',
+        waiterId: effWaiterId,
+        waiterName: effWaiterName,
+        orderSource: activeOrderType == 'Dine In'
+            ? (tableUsed.toLowerCase().contains('takeaway')
+                ? 'Takeaway'
+                : 'Dine-In')
+            : activeOrderType,
         items: prep.kitchenItems,
         createdAt: now,
       ),
     ];
 
-    final grandTotal = cartGrandTotal;
-    final pointsEarned =
-        customerPhone.isNotEmpty ? (grandTotal / 100).floor() : 0;
+    final grandTotal = isComplimentary ? 0.0 : cartGrandTotal;
+    final pointsEarned = (!isDue && !isComplimentary && customerPhone.isNotEmpty)
+        ? (grandTotal / 100).floor()
+        : 0;
+    final effectiveBreakdown = paymentBreakdown ??
+        (isComplimentary ? const <String, double>{} : {paymentMethod: grandTotal});
+    final effectiveDue = isDue
+        ? (grandTotal - advancePaidAmount).clamp(0.0, grandTotal)
+        : 0.0;
 
     final order = BillOrder(
       id: orderId,
       section: 'restaurant',
       tableNumber: tableUsed,
+      orderType: activeOrderType,
+      paxCount: activePaxCount,
       items: _cart.map((e) => e.toMap()).toList(),
       subtotal: cartSubtotal,
-      discountAmount: cartDiscountAmount,
-      discountLabel: cartDiscountLabel,
-      cgst: cartCGST,
-      sgst: cartSGST,
-      serviceCharge: cartServiceCharge,
+      discountAmount: isComplimentary ? cartSubtotal : cartDiscountAmount,
+      discountLabel: isComplimentary ? 'Complimentary' : cartDiscountLabel,
+      discountReason: isComplimentary && complimentaryReason.isNotEmpty
+          ? complimentaryReason.trim()
+          : discountReason,
+      discountScope: discountScope,
+      cgst: isComplimentary ? 0.0 : cartCGST,
+      sgst: isComplimentary ? 0.0 : cartSGST,
+      serviceCharge: isComplimentary ? 0.0 : cartServiceCharge,
       total: grandTotal,
-      paymentMethod: paymentMethod,
-      splitSummary: splitSummary,
+      paymentMethod: isComplimentary
+          ? 'Complimentary'
+          : (isDue ? 'Due' : paymentMethod),
+      splitSummary: isComplimentary
+          ? (complimentaryReason.trim().isNotEmpty
+              ? 'Complimentary: ${complimentaryReason.trim()}'
+              : 'Complimentary (Waived Off)')
+          : (isDue ? 'Credit / Pay Later' : splitSummary),
+      paymentBreakdown: effectiveBreakdown,
+      dueAmount: effectiveDue,
+      isComplimentary: isComplimentary,
       cashierName: _actorDisplayName,
-      waiterName: _actorDisplayName,
+      waiterId: effWaiterId,
+      waiterName: effWaiterName,
       customerName: customerName,
       customerPhone: customerPhone,
+      deliveryAddress: deliveryAddress,
+      deliveryRider: deliveryRider,
+      prepMinutes: prepMinutes,
+      scheduledFor: scheduledFor,
+      advancePaidAmount: advancePaidAmount,
       loyaltyPointsRedeemed: loyaltyPointsToRedeem,
       loyaltyPointsEarned: pointsEarned,
-      status: 'paid',
+      status: isDue ? 'due' : 'paid',
       createdAt: now,
       settledAt: now,
       syncedToFirebase: firebase.isConnected,
@@ -2690,7 +3454,7 @@ class POSStore extends ChangeNotifier {
       _kots.insert(0, k);
     }
 
-    if (customerPhone.isNotEmpty) {
+    if (customerPhone.isNotEmpty && !isDue && !isComplimentary) {
       await _recordCustomerVisit(
         name: customerName.isEmpty ? 'Guest' : customerName,
         phone: customerPhone,
@@ -2704,6 +3468,116 @@ class POSStore extends ChangeNotifier {
     clearOrderExtras();
     notifyListeners();
     return order;
+  }
+
+  Future<BillOrder?> collectDuePayment(
+    String orderId, {
+    required String paymentMethod,
+    Map<String, double>? paymentBreakdown,
+  }) async {
+    if (!_canSettle) return null;
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx < 0) return null;
+    final current = _orders[idx];
+    if (!current.isDue) return null;
+
+    final settled = current.copyWith(
+      status: 'paid',
+      dueAmount: 0.0,
+      paymentMethod: paymentMethod,
+      splitSummary: 'Due Collected ($paymentMethod)',
+      paymentBreakdown: paymentBreakdown ?? {paymentMethod: current.total},
+      cashierName: _actorDisplayName,
+      settledAt: DateTime.now(),
+      syncedToFirebase: firebase.isConnected,
+    );
+    final synced = await _tryCloudWrite(() => firebase.syncOrder(settled));
+    settled.syncedToFirebase = synced;
+    _orders[idx] = settled;
+    if (settled.customerPhone.isNotEmpty) {
+      await _recordCustomerVisit(
+        name: settled.customerName.isEmpty ? 'Guest' : settled.customerName,
+        phone: settled.customerPhone,
+        spent: settled.total,
+        redeemed: 0,
+        earned: (settled.total / 100).floor(),
+      );
+    }
+    if (isInitialized) await offlineSync.saveOrder(settled);
+    notifyListeners();
+    return settled;
+  }
+
+  Future<BillOrder?> processSalesReturn(
+    String orderId, {
+    required String reason,
+    double? refundAmount,
+  }) async {
+    if (!_canSettle) return null;
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx < 0) return null;
+    final current = _orders[idx];
+    if (current.isReturned || current.isOpen) return null;
+
+    final cleanReason = reason.trim().isEmpty ? 'Guest Refund / Return' : reason.trim();
+    final refund = (refundAmount ?? current.total).clamp(0.0, current.total);
+
+    // Restore stock for returned order items once
+    final alreadyRestored =
+        Map<String, int>.from(_restoredQtyByOrderId[orderId] ?? const {});
+    final toRestore = <({String productId, String name, int qty})>[];
+    for (final m in current.items) {
+      final pid = (m['productId'] ?? '').toString();
+      final name = (m['baseName'] ?? m['name'] ?? '').toString();
+      final totalQty = (m['quantity'] as num?)?.toInt() ?? 1;
+      final key = _stockItemKey(pid, name);
+      final prev = alreadyRestored[key] ?? 0;
+      final remaining = totalQty - prev;
+      if (remaining > 0) {
+        toRestore.add((productId: pid, name: name, qty: remaining));
+        alreadyRestored[key] = prev + remaining;
+      }
+    }
+    _restoredQtyByOrderId[orderId] = alreadyRestored;
+    if (toRestore.isNotEmpty) {
+      await _restoreStockForLineItems(toRestore);
+    }
+
+    final returned = current.copyWith(
+      status: 'returned',
+      returnReason: cleanReason,
+      refundAmount: refund,
+      dueAmount: 0.0,
+      cashierName: _actorDisplayName,
+      settledAt: DateTime.now(),
+      syncedToFirebase: firebase.isConnected,
+    );
+    await _tryCloudWrite(() => firebase.syncOrder(returned));
+    _orders[idx] = returned;
+    if (isInitialized) await offlineSync.saveOrder(returned);
+    addNotification(
+      'Sales Return: ${current.id}',
+      'Refunded ₹${refund.toStringAsFixed(0)} for ${current.tableNumber}. Reason: $cleanReason',
+      'low_stock',
+      tableNumber: current.tableNumber,
+    );
+    notifyListeners();
+    return returned;
+  }
+
+  Future<bool> markBillPrinted(String orderId) async {
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx < 0) return false;
+    final current = _orders[idx];
+    final updated = current.copyWith(
+      isBillPrinted: true,
+      billPrintCount: current.billPrintCount + 1,
+    );
+    _orders[idx] = updated;
+    if (isInitialized) await offlineSync.saveOrder(updated);
+    await _tryCloudWrite(() => firebase.syncOrder(updated));
+    notifyListeners();
+    return true;
   }
 
   ({
@@ -2958,7 +3832,8 @@ class POSStore extends ChangeNotifier {
     if (!_canAdvanceKot) return false;
     final idx = _kots.indexWhere((k) => k.id == kotId);
     if (idx < 0) return false;
-    final next = _kots[idx].status.next;
+    final kot = _kots[idx];
+    final next = kot.status.next;
     if (next == null) return false;
 
     await _tryCloudWrite(() => firebase.syncKOTStatus(kotId, next));
@@ -2966,11 +3841,30 @@ class POSStore extends ChangeNotifier {
     _kots[idx].status = next;
     if (isInitialized) await offlineSync.saveKOT(_kots[idx]);
 
-    if (next == KOTStatus.ready) {
+    final linkedOrder =
+        _orders.where((o) => o.id == kot.orderId).firstOrNull;
+    final targetWaiterId = kot.waiterId.isNotEmpty
+        ? kot.waiterId
+        : (linkedOrder?.waiterId ?? '');
+
+    if (next == KOTStatus.preparing) {
+      final summary =
+          kot.items.map((i) => '${i.quantity}x ${i.name}').take(3).join(', ');
       addNotification(
-        'Kitchen Order Ready',
-        '${_kots[idx].tableNumber} ticket ${_kots[idx].id} is ready to serve.',
-        'kot',
+        'Food Preparing • ${kot.tableNumber}',
+        'Kitchen started $summary for ${kot.tableNumber}.',
+        'kot_preparing',
+        targetUserId: targetWaiterId,
+        tableNumber: kot.tableNumber,
+      );
+    } else if (next == KOTStatus.ready) {
+      final qtyCount = kot.items.fold<int>(0, (s, i) => s + i.quantity);
+      addNotification(
+        'Food Ready to Serve • ${kot.tableNumber}',
+        '${kot.tableNumber} ticket ${kot.id} ($qtyCount items) is ready at kitchen pass!',
+        'kot_ready',
+        targetUserId: targetWaiterId,
+        tableNumber: kot.tableNumber,
       );
     }
 
@@ -3010,6 +3904,8 @@ class POSStore extends ChangeNotifier {
     String unit = 'pcs',
     int deductionPerUnit = 1,
     String? imageUrl,
+    String shortCode = '',
+    bool isFavorite = false,
     List<ProductVariant> variants = const [],
     List<ProductAddon> addons = const [],
     List<RecipeIngredientUsage> recipe = const [],
@@ -3037,6 +3933,8 @@ class POSStore extends ChangeNotifier {
       unit: unit.trim().isEmpty ? 'pcs' : unit.trim(),
       deductionPerUnit: deductionPerUnit < 1 ? 1 : deductionPerUnit,
       imageUrl: _sanitizeImageUrl(imageUrl),
+      shortCode: shortCode.trim(),
+      isFavorite: isFavorite,
       variants: variants,
       addons: addons,
       recipe: recipe,
@@ -3063,6 +3961,8 @@ class POSStore extends ChangeNotifier {
     required int maxStock,
     String? unit,
     String? imageUrl,
+    String? shortCode,
+    bool? isFavorite,
     List<ProductVariant>? variants,
     List<ProductAddon>? addons,
     List<RecipeIngredientUsage>? recipe,
@@ -3094,6 +3994,8 @@ class POSStore extends ChangeNotifier {
       unit: (unit != null && unit.trim().isNotEmpty) ? unit.trim() : current.unit,
       imageUrl: cleanImageUrl,
       clearImageUrl: cleanImageUrl == null,
+      shortCode: shortCode != null ? shortCode.trim() : current.shortCode,
+      isFavorite: isFavorite ?? current.isFavorite,
       variants: variants,
       addons: addons,
       recipe: recipe,
@@ -3136,7 +4038,7 @@ class POSStore extends ChangeNotifier {
     return true;
   }
 
-  Future<bool> addTable(String tableName) async {
+  Future<bool> addTable(String tableName, {String area = 'Main Hall'}) async {
     if (!isAdmin) return false;
     final clean = tableName.trim();
     if (clean.isEmpty) return false;
@@ -3145,7 +4047,21 @@ class POSStore extends ChangeNotifier {
     }
 
     restaurantTables = [...restaurantTables, clean];
+    tableAreas = {
+      ...tableAreas,
+      clean: area.trim().isEmpty ? 'Main Hall' : area.trim(),
+    };
     activeTable = clean;
+    await _persistConfig();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> setTableArea(String tableName, String area) async {
+    if (!isAdmin) return false;
+    if (!restaurantTables.contains(tableName)) return false;
+    final cleanArea = area.trim().isEmpty ? 'Main Hall' : area.trim();
+    tableAreas = {...tableAreas, tableName: cleanArea};
     await _persistConfig();
     notifyListeners();
     return true;
@@ -3670,6 +4586,7 @@ class POSStore extends ChangeNotifier {
     required String email,
     required UserRole role,
     required String pin,
+    List<String> allowedAreas = const [],
   }) async {
     if (!isAdmin || role.isHidden) return false;
     final cleanName = name.trim();
@@ -3692,6 +4609,7 @@ class POSStore extends ChangeNotifier {
           : cleanEmail,
       role: role,
       pin: cleanPin,
+      allowedAreas: allowedAreas,
     );
     staffAccounts = [...staffAccounts, user];
     if (isInitialized) {
@@ -3717,6 +4635,7 @@ class POSStore extends ChangeNotifier {
     required String email,
     required UserRole role,
     required String pin,
+    List<String>? allowedAreas,
   }) async {
     if (!isAdmin || role.isHidden) return false;
     final idx = staffAccounts.indexWhere((s) => s.id == userId);
@@ -3743,6 +4662,7 @@ class POSStore extends ChangeNotifier {
     }
 
     final prev = staffAccounts[idx];
+    final nextAreas = allowedAreas ?? prev.allowedAreas;
     final next = List<AppUser>.from(staffAccounts);
     next[idx] = cleanPin.isNotEmpty
         ? AppUser.withPin(
@@ -3751,6 +4671,7 @@ class POSStore extends ChangeNotifier {
             email: email.trim(),
             role: role,
             pin: cleanPin,
+            allowedAreas: nextAreas,
           )
         : AppUser(
             id: userId,
@@ -3759,6 +4680,7 @@ class POSStore extends ChangeNotifier {
             role: role,
             pinSalt: prev.pinSalt,
             pinHash: prev.pinHash,
+            allowedAreas: nextAreas,
           );
     staffAccounts = next;
     if (currentUser?.id == userId) {
@@ -3952,8 +4874,12 @@ class POSStore extends ChangeNotifier {
       );
     }
 
+    _cancelledKotsCount += 1;
     _kots = _kots.where((k) => k.id != kotId).toList();
-    if (isInitialized) await offlineSync.deleteKOT(kotId);
+    if (isInitialized) {
+      await offlineSync.deleteKOT(kotId);
+      await offlineSync.saveCancelledKotsCount(_cancelledKotsCount);
+    }
     notifyListeners();
     return true;
   }
@@ -3961,6 +4887,7 @@ class POSStore extends ChangeNotifier {
   Future<void> _persistConfig() async {
     if (isInitialized) {
       await offlineSync.saveTables(restaurantTables);
+      await offlineSync.saveTableAreas(tableAreas);
       await offlineSync.saveCategories(restaurantCategories);
     }
     if (firebase.isConnected) {
@@ -4003,12 +4930,20 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addNotification(String title, String body, String type) {
+  void addNotification(
+    String title,
+    String body,
+    String type, {
+    String targetUserId = '',
+    String tableNumber = '',
+  }) {
     final notif = AppNotification(
       id: _uuid.v4(),
       title: title,
       body: body,
       type: type,
+      targetUserId: targetUserId,
+      tableNumber: tableNumber,
       createdAt: DateTime.now(),
     );
     _notifications.insert(0, notif);
@@ -4016,9 +4951,20 @@ class POSStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markAllNotificationsRead() {
+  void markNotificationRead(String notificationId) {
     if (!isAuthenticated) return;
     for (final n in _notifications) {
+      if (n.id == notificationId) {
+        n.isRead = true;
+        if (isInitialized) offlineSync.saveNotification(n);
+      }
+    }
+    notifyListeners();
+  }
+
+  void markAllNotificationsRead() {
+    if (!isAuthenticated) return;
+    for (final n in visibleNotifications) {
       n.isRead = true;
       if (isInitialized) offlineSync.saveNotification(n);
     }
@@ -4043,7 +4989,8 @@ class POSStore extends ChangeNotifier {
         Vendor(id: 'V-03', name: 'Deyvee Dairy & Bakery Supply', phone: '9847077889', category: 'Dairy & Flour'),
       ];
 
-  List<Product> _defaultProducts() => [
+  List<Product> _defaultProducts() {
+    final raw = <Product>[
         // Kerala Specials
         Product(
           id: '29', name: 'Karimeen Pollichathu (Banana Leaf)', price: 420, category: 'Kerala Specials', isVeg: false, stockLeft: 25, maxStock: 50,
@@ -4236,4 +5183,12 @@ class POSStore extends ChangeNotifier {
         Product(id: 'board_kattan_chaya', name: 'Kattan Chaya (Black Tea)', price: 8, category: 'Beverages', isVeg: true, stockLeft: 200, maxStock: 400, imageUrl: 'assets/images/board_kattan_chaya.jpg'),
         Product(id: 'board_kattan_kaapi', name: 'Kattan Kaapi (Black Coffee)', price: 12, category: 'Beverages', isVeg: true, stockLeft: 200, maxStock: 400, imageUrl: 'assets/images/board_kattan_kaapi.jpg'),
       ];
+    return List<Product>.generate(
+      raw.length,
+      (i) => raw[i].copyWith(
+        shortCode: '${101 + i}',
+        isFavorite: _defaultFavoriteProductIds.contains(raw[i].id),
+      ),
+    );
+  }
 }

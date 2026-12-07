@@ -1378,4 +1378,187 @@ void main() {
     expect(find.text('Table Self-Ordering • Table 1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test('Exclusive waiter table lock & targeted food preparing/ready alerts', () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    // Admin adds a second waiter
+    await store.loginWithPin('1111');
+    final added = await store.addStaff(
+      name: 'Second Waiter',
+      email: 'waiter2@deyveehotel.in',
+      role: UserRole.waiter,
+      pin: '3344',
+    );
+    expect(added, isTrue);
+
+    // Waiter 1 opens Table 3 for customer Arun
+    expect(await store.loginWithPin('3333'), isTrue);
+    final w1Id = store.currentUser!.id;
+    store.startNewCustomerOnTable('Table 3',
+        guestName: 'Arun Guest', guestPhone: '9876543210');
+    final dish = store.allProducts.first;
+    store.addToCart(dish);
+    final opened = await store.sendTableOrderToKitchen();
+    expect(opened, isNotNull);
+    expect(opened!.waiterId, equals(w1Id));
+    expect(store.tableStatus('Table 3'), equals(TableVisualStatus.runningKot));
+
+    // Waiter 2 is blocked from taking Table 3 while customer bill is unpaid
+    expect(await store.loginWithPin('3344'), isTrue);
+    expect(store.isTableLockedByAnotherWaiter('Table 3'), isTrue);
+    expect(store.setTable('Table 3'), isFalse);
+    expect(store.selectExistingCustomerOnTable('Table 3'), isFalse);
+    expect(store.startNewCustomerOnTable('Table 3'), isNull);
+    expect(
+      await store.addItemsToTableOrder(
+        tableNumber: 'Table 3',
+        items: [CartItem(product: dish)],
+      ),
+      isNull,
+    );
+
+    // Kitchen advances KOT -> Preparing -> Ready -> targeted ONLY to Waiter 1
+    expect(await store.loginWithPin('5555'), isTrue);
+    final kotId = store.kots.first.id;
+    expect(await store.advanceKOTStatus(kotId), isTrue); // preparing
+    expect(await store.advanceKOTStatus(kotId), isTrue); // ready
+
+    // Waiter 2 sees NO alert for Waiter 1's Table 3
+    expect(await store.loginWithPin('3344'), isTrue);
+    expect(store.activeWaiterFoodAlerts, isEmpty);
+
+    // Waiter 1 sees BOTH Preparing and Food Ready alerts for Table 3
+    expect(await store.loginWithPin('3333'), isTrue);
+    expect(store.activeWaiterFoodAlerts.length, equals(2));
+    expect(
+      store.activeWaiterFoodAlerts.any((a) =>
+          a.type == 'kot_ready' &&
+          a.tableNumber == 'Table 3' &&
+          a.targetUserId == w1Id),
+      isTrue,
+    );
+
+    // Billing prints bill -> Table status transitions to printed, then settles -> paid
+    expect(await store.loginWithPin('4444'), isTrue);
+    await store.markBillPrinted(opened.id);
+    expect(store.tableStatus('Table 3'), equals(TableVisualStatus.printed));
+
+    final settled = await store.settleOpenOrder(opened.id, paymentMethod: 'UPI');
+    expect(settled, isNotNull);
+    expect(store.tableStatus('Table 3'), equals(TableVisualStatus.paid));
+
+    // Once bill is paid, Waiter 2 CAN now take Table 3 cleanly
+    expect(await store.loginWithPin('3344'), isTrue);
+    expect(store.isTableLockedByAnotherWaiter('Table 3'), isFalse);
+    expect(store.startNewCustomerOnTable('Table 3'), equals('Table 3'));
+  });
+
+  test('Petpooja Core Features: ShortCode, Favorites, Hold, Part/Due/Return, Scoped & BOGO Discounts, Area Restrictions',
+      () async {
+    final store = POSStore();
+    store.seedDefaultsForTesting();
+
+    // Admin setup & area restrictions
+    await store.loginWithPin('1111');
+    expect(store.areaForTable('AC Table 1'), equals('AC Hall'));
+    expect(store.areaForTable('Takeaway 1'), equals('Takeaway'));
+    await store.addStaff(
+      name: 'AC Waiter',
+      email: 'ac@deyveehotel.in',
+      role: UserRole.waiter,
+      pin: '3355',
+      allowedAreas: const ['AC Hall'],
+    );
+    await store.loginWithPin('3355');
+    expect(store.canCurrentUserAccessTable('AC Table 1'), isTrue);
+    expect(store.canCurrentUserAccessTable('Table 1'), isFalse);
+    expect(store.setTable('Table 1'), isFalse);
+
+    // Switch to Billing Counter for Billing & Offers suite
+    await store.loginWithPin('4444');
+    store.setTable('Table 4');
+
+    // Short Code quick add & Favorites filter
+    final scMatch = store.addByShortCode('102');
+    expect(scMatch.product, isNotNull);
+    expect(scMatch.addedDirectly, isTrue);
+    store.setCategory('Favorites');
+    expect(store.products.isNotEmpty, isTrue);
+    expect(store.products.every((p) => p.isFavorite), isTrue);
+    store.setCategory('All');
+
+    // Hold order without KOT & Resume
+    store.setOrderType('Delivery');
+    store.setPaxCount(4);
+    store.setDeliveryDetails(address: 'MG Road', rider: 'Ravi (Rider 1)', prepMins: 25);
+    final held = await store.holdCurrentCart(note: 'Call before dispatch');
+    expect(held, isNotNull);
+    expect(store.cart, isEmpty);
+    expect(store.heldOrders.length, equals(1));
+    expect(await store.resumeHeldOrder(held!.id), isTrue);
+    expect(store.cart.length, equals(1));
+    expect(store.activeOrderType, equals('Delivery'));
+    expect(store.activePaxCount, equals(4));
+
+    // Scoped Discount + BOGO Offer + Reason
+    final unitItem = store.allProducts.firstWhere((p) => p.shortCode == '102');
+    store.addToCart(unitItem); // Now qty = 2 of 102
+    store.setDiscount(
+      type: 'percent',
+      value: 10,
+      reason: 'Festival Offer',
+      scope: unitItem.category,
+      bogo: true,
+    );
+    expect(store.cartBogoDiscountAmount, closeTo(unitItem.price, 0.01));
+    expect(store.cartDiscountAmount, greaterThan(unitItem.price));
+    expect(store.discountReason, equals('Festival Offer'));
+
+    // Part Payment (Cash + UPI) & Analytics Attribution
+    final totalNow = store.cartGrandTotal;
+    final partOrder = await store.processCheckout(
+      paymentMethod: 'Part (Cash + UPI)',
+      splitSummary: 'Cash ₹100 + UPI',
+      paymentBreakdown: {'Cash': 100.0, 'UPI': totalNow - 100.0},
+    );
+    expect(partOrder, isNotNull);
+    expect(partOrder!.paymentBreakdown['Cash'], closeTo(100.0, 0.01));
+
+    // Due Credit Order -> Collect Due -> Sales Return -> Revenue Leakage
+    store.setTable('Table 5');
+    store.setOrderType('Advance Order');
+    store.setCustomerForOrder(name: 'Credit Guest', phone: '9847099887');
+    store.addByShortCode('102');
+    final dueOrder = await store.processCheckout(
+      paymentMethod: 'Due',
+      isDue: true,
+    );
+    expect(dueOrder, isNotNull);
+    expect(dueOrder!.isDue, isTrue);
+    expect(dueOrder.isOpen, isFalse);
+
+    var report = store.buildAnalyticsReport('Today');
+    expect(report.dueOrdersCount, equals(1));
+    expect(report.duePendingTotal, closeTo(dueOrder.total, 0.01));
+
+    final collected = await store.collectDuePayment(dueOrder.id, paymentMethod: 'UPI');
+    expect(collected, isNotNull);
+    expect(collected!.isPaid, isTrue);
+    expect(collected.dueAmount, equals(0.0));
+
+    final returned = await store.processSalesReturn(
+      dueOrder.id,
+      reason: 'Guest cancelled',
+      refundAmount: dueOrder.total,
+    );
+    expect(returned, isNotNull);
+    expect(returned!.isReturned, isTrue);
+
+    report = store.buildAnalyticsReport('Today');
+    expect(report.returnedOrdersCount, equals(1));
+    expect(report.returnsTotal, closeTo(dueOrder.total, 0.01));
+    expect(report.deliveryRevenue, greaterThan(0));
+  });
 }
