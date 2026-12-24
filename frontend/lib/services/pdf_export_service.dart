@@ -902,7 +902,7 @@ class PdfExportService {
     String? upiUri,
   }) async {
     if (kIsWeb) {
-      dl.printReceiptHtml(_buildThermalHtml(order, settings: settings));
+      dl.printReceiptHtml(buildThermalHtml(order, settings: settings));
     } else {
       final pdfBytes = await generateReceiptPdf(
         order,
@@ -992,10 +992,10 @@ class PdfExportService {
   }
 
   static Future<void> printKOT(KOTTicket kot) async {
-    final bytes = await generateKotPdf(kot);
     if (kIsWeb) {
-      dl.downloadBytes(bytes, 'Deyvee_${kot.id}.pdf');
+      dl.printReceiptHtml(buildThermalKotHtml(kot));
     } else {
+      final bytes = await generateKotPdf(kot);
       await Printing.layoutPdf(
         onLayout: (_) async => bytes,
         name: 'Deyvee_${kot.id}.pdf',
@@ -1094,7 +1094,7 @@ class PdfExportService {
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
 
-  static String _buildThermalHtml(
+  static String buildThermalHtml(
     BillOrder order, {
     RestaurantSettings settings = const RestaurantSettings(),
   }) {
@@ -1106,13 +1106,18 @@ class PdfExportService {
       final amt = price * qty;
       return '''
         <tr>
-          <td style="text-align:left;padding:3px 0;">$name</td>
-          <td style="text-align:center;">$qty</td>
-          <td style="text-align:right;">${price.toStringAsFixed(0)}</td>
-          <td style="text-align:right;">${amt.toStringAsFixed(2)}</td>
+          <td style="text-align:left;padding:3px 2px 3px 0;word-break:break-word;">$name</td>
+          <td style="text-align:center;padding:3px 2px;white-space:nowrap;">$qty</td>
+          <td style="text-align:right;padding:3px 2px;white-space:nowrap;">${price.toStringAsFixed(0)}</td>
+          <td style="text-align:right;padding:3px 0 3px 2px;white-space:nowrap;font-weight:700;">${amt.toStringAsFixed(2)}</td>
         </tr>
       ''';
     }).join();
+
+    final gstPhone = [
+      if (settings.gstin.isNotEmpty) 'GSTIN: ${_escapeHtml(settings.gstin)}',
+      if (settings.phone.isNotEmpty) 'Ph: ${_escapeHtml(settings.phone)}',
+    ].join(' | ');
 
     return '''
 <!DOCTYPE html>
@@ -1120,44 +1125,64 @@ class PdfExportService {
 <head>
 <meta charset="utf-8" />
 <title>Receipt ${order.id}</title>
+<style id="dynamic-page-size">
+  @page { size: 80mm 145mm; margin: 2mm 4mm; }
+</style>
 <style>
-  @page { size: 80mm auto; margin: 4mm; }
-  body { font-family: 'Courier New', monospace; width: 72mm; margin: 0 auto; color: #000; font-size: 12px; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    color: #000;
+    font-family: Arial, 'Segoe UI', Helvetica, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  #receipt-sheet {
+    width: 72mm;
+    margin: 0 auto;
+    padding: 1mm 0 3mm 0;
+    font-size: 11.5px;
+    line-height: 1.32;
+  }
   .center { text-align: center; }
-  .bold { font-weight: bold; }
-  .dashed { border-top: 1px dashed #000; margin: 6px 0; }
-  .meta { display: flex; justify-content: space-between; font-size: 11px; margin: 2px 0; }
+  .bold { font-weight: 700; }
+  .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+  .meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; margin: 1.5px 0; }
   table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  th { border-bottom: 1px solid #000; padding-bottom: 3px; }
+  th { border-bottom: 1px solid #000; padding: 2px 0 3px 0; font-weight: 700; }
 </style>
 </head>
 <body>
+<div id="receipt-sheet">
   <div class="center bold" style="font-size:14px;">${_escapeHtml(settings.restaurantName)}</div>
   <div class="center bold" style="font-size:11px;">${_escapeHtml(settings.tagline)}</div>
-  ${settings.gstin.isNotEmpty ? '<div class="center" style="font-size:10px;">GSTIN: ${_escapeHtml(settings.gstin)}</div>' : ''}
+  ${settings.address.isNotEmpty ? '<div class="center" style="font-size:10px;">${_escapeHtml(settings.address)}</div>' : ''}
+  ${gstPhone.isNotEmpty ? '<div class="center" style="font-size:10px;">$gstPhone</div>' : ''}
   <div class="dashed"></div>
-  <div class="center bold">TAX INVOICE / RECEIPT</div>
+  <div class="center bold" style="font-size:11.5px;">TAX INVOICE / RECEIPT</div>
   <div class="dashed"></div>
   <div class="meta"><span>Bill No:</span><span class="bold">${_escapeHtml(order.id)}</span></div>
   <div class="meta"><span>Table / Order:</span><span class="bold">${_escapeHtml(order.tableNumber)}</span></div>
   <div class="meta"><span>Date:</span><span>$dateStr</span></div>
   <div class="meta"><span>Cashier:</span><span>${_escapeHtml(order.cashierName)}</span></div>
-  ${order.customerName.isNotEmpty ? '<div class="meta"><span>Guest:</span><span>${_escapeHtml(order.customerName)}</span></div>' : ''}
+  ${order.customerName.isNotEmpty || order.customerPhone.isNotEmpty ? '<div class="meta"><span>Guest:</span><span>${_escapeHtml('${order.customerName} ${order.customerPhone}'.trim())}</span></div>' : ''}
   <div class="dashed"></div>
   <table>
     <thead>
       <tr>
-        <th style="text-align:left;">Item</th>
-        <th style="text-align:center;">Qty</th>
-        <th style="text-align:right;">Rate</th>
-        <th style="text-align:right;">Amt</th>
+        <th style="text-align:left;width:48%;">Item</th>
+        <th style="text-align:center;width:12%;">Qty</th>
+        <th style="text-align:right;width:18%;">Rate</th>
+        <th style="text-align:right;width:22%;">Amt</th>
       </tr>
     </thead>
     <tbody>$rows</tbody>
   </table>
   <div class="dashed"></div>
   <div class="meta"><span>Subtotal</span><span>&#8377;${order.subtotal.toStringAsFixed(2)}</span></div>
-  ${order.discountAmount > 0 ? '<div class="meta"><span>Discount</span><span>-&#8377;${order.discountAmount.toStringAsFixed(2)}</span></div>' : ''}
+  ${order.discountAmount > 0 ? '<div class="meta"><span>Discount${order.discountLabel.isNotEmpty ? ' (${_escapeHtml(order.discountLabel)})' : ''}</span><span>-&#8377;${order.discountAmount.toStringAsFixed(2)}</span></div>' : ''}
   <div class="meta"><span>CGST (2.5%)</span><span>&#8377;${order.cgst.toStringAsFixed(2)}</span></div>
   <div class="meta"><span>SGST (2.5%)</span><span>&#8377;${order.sgst.toStringAsFixed(2)}</span></div>
   ${order.serviceCharge > 0 ? '<div class="meta"><span>Service Charge (5%)</span><span>&#8377;${order.serviceCharge.toStringAsFixed(2)}</span></div>' : ''}
@@ -1166,8 +1191,76 @@ class PdfExportService {
   <div class="dashed"></div>
   <div class="meta"><span>Payment:</span><span class="bold">${_escapeHtml(order.paymentMethod)}</span></div>
   ${order.splitSummary.isNotEmpty && order.splitSummary != 'Full Bill' ? '<div class="meta"><span>Split:</span><span>${_escapeHtml(order.splitSummary)}</span></div>' : ''}
-  <br />
-  <div class="center bold">Thank you for dining at Deyvee Hotel!</div>
+  <div style="margin-top:8px;" class="center bold">Thank you for dining at ${_escapeHtml(settings.restaurantName)}!</div>
+</div>
+</body>
+</html>
+''';
+  }
+
+  static String buildThermalKotHtml(KOTTicket kot) {
+    final timeStr = DateFormat('dd-MM-yyyy hh:mm a').format(kot.createdAt);
+    final rows = kot.items.map((i) {
+      final qtyText = i.unitNote.isNotEmpty ? i.unitNote : 'x${i.quantity}';
+      final noteHtml = i.cookingNote.trim().isNotEmpty
+          ? '<div style="font-size:10.5px;margin-top:1px;">NOTE: ${_escapeHtml(i.cookingNote)}</div>'
+          : '';
+      return '''
+        <div style="padding:3px 0;border-bottom:1px dotted #ccc;">
+          <div class="meta bold" style="font-size:12px;">
+            <span style="word-break:break-word;">${_escapeHtml(i.name)}</span>
+            <span style="white-space:nowrap;">${_escapeHtml(qtyText)}</span>
+          </div>
+          $noteHtml
+        </div>
+      ''';
+    }).join();
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>KOT ${kot.id}</title>
+<style id="dynamic-page-size">
+  @page { size: 80mm 115mm; margin: 2mm 4mm; }
+</style>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    color: #000;
+    font-family: Arial, 'Segoe UI', Helvetica, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  #receipt-sheet {
+    width: 72mm;
+    margin: 0 auto;
+    padding: 1mm 0 3mm 0;
+    font-size: 11.5px;
+    line-height: 1.32;
+  }
+  .center { text-align: center; }
+  .bold { font-weight: 700; }
+  .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+  .meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; margin: 1.5px 0; }
+</style>
+</head>
+<body>
+<div id="receipt-sheet">
+  <div class="center bold" style="font-size:13.5px;">KITCHEN ORDER TICKET (KOT)</div>
+  <div class="dashed"></div>
+  <div class="meta"><span>KOT No:</span><span class="bold">${_escapeHtml(kot.id)}</span></div>
+  <div class="meta"><span>Table:</span><span class="bold">${_escapeHtml(kot.tableNumber)}</span></div>
+  <div class="meta"><span>Source:</span><span>${_escapeHtml(kot.orderSource)}</span></div>
+  <div class="meta"><span>Waiter:</span><span>${_escapeHtml(kot.waiterName)}</span></div>
+  <div class="meta"><span>Time:</span><span>$timeStr</span></div>
+  <div class="dashed"></div>
+  $rows
+</div>
 </body>
 </html>
 ''';

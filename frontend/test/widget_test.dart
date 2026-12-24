@@ -1900,6 +1900,44 @@ void main() {
       isNull,
     );
     expect(store.currentUser?.username, equals('admin'));
+
+    // Verify 80mm thermal print HTML avoids invalid `size: 80mm auto` and locks explicit @page dimensions
+    final sampleOrder = BillOrder(
+      id: 'DHR-TH80',
+      tableNumber: 'Table 2',
+      items: const [
+        {'name': 'Chicken Tikka (6 pcs)', 'quantity': 1, 'price': 340.0},
+        {'name': 'Porotta', 'quantity': 2, 'price': 20.0},
+      ],
+      subtotal: 380,
+      cgst: 9.5,
+      sgst: 9.5,
+      serviceCharge: 0,
+      total: 399,
+      paymentMethod: 'UPI',
+      cashierName: 'Billing Counter',
+      status: 'paid',
+      createdAt: DateTime.now(),
+    );
+    final receiptHtml = PdfExportService.buildThermalHtml(sampleOrder);
+    expect(receiptHtml, isNot(contains('80mm auto')));
+    expect(receiptHtml, contains('id="receipt-sheet"'));
+    expect(receiptHtml, contains('size: 80mm'));
+    final kotHtml = PdfExportService.buildThermalKotHtml(
+      KOTTicket(
+        id: 'K-TH80',
+        orderId: 'DHR-TH80',
+        tableNumber: 'Table 2',
+        orderSource: 'Waiter',
+        waiterName: 'Waiter 1',
+        items: [
+          KOTItem(name: 'Chicken Tikka (6 pcs)', quantity: 1),
+        ],
+        createdAt: DateTime.now(),
+      ),
+    );
+    expect(kotHtml, isNot(contains('80mm auto')));
+    expect(kotHtml, contains('id="receipt-sheet"'));
     store.dispose();
   });
 }
