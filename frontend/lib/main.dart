@@ -543,27 +543,27 @@ class MainLayout extends StatelessWidget {
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(7),
                                     onTap: () => store.setNavIndex(i),
-                                    child: Padding(
+                                child: Padding(
                                       padding: EdgeInsets.symmetric(
-                                          horizontal: compactTabs ? 8 : 11,
+                                          horizontal: compactTabs ? 7.5 : 11,
                                           vertical: 6.5),
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
                                             t.icon,
-                                            size: compactTabs ? 14.5 : 16,
+                                            size: compactTabs ? 14 : 16,
                                             color: active
                                                 ? Colors.white
                                                 : StitchColors.textMuted,
                                           ),
-                                          const SizedBox(width: 5),
+                                          const SizedBox(width: 4.5),
                                           Text(
                                             t.label,
                                             maxLines: 1,
                                             softWrap: false,
                                             style: TextStyle(
-                                              fontSize: compactTabs ? 12 : 13,
+                                              fontSize: compactTabs ? 11.5 : 13,
                                               fontWeight: active
                                                   ? FontWeight.w700
                                                   : FontWeight.w600,
@@ -765,9 +765,9 @@ class MainLayout extends StatelessWidget {
                                 Flexible(
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 10),
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
+                                        horizontal: 8),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
                                       child: navPillsWidget,
                                     ),
                                   ),
