@@ -2516,172 +2516,180 @@ class _CartSectionState extends State<CartSection> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Row(
               children: [
                 Expanded(
                   child: Container(
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    height: 38,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
                       color: StitchColors.surfaceWhite,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                        color: StitchColors.outline,
-                        width: 1.5,
+                        color: StitchColors.outlineVariant,
+                        width: 1,
+                      ),
                     ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: tables.contains(store.activeTable)
+                            ? store.activeTable
+                            : tables.first,
+                        isExpanded: true,
+                        items: tables.map((t) {
+                          final hasOpen = store.openOrderForTable(t) != null;
+                          final lockedOther =
+                              store.isTableLockedByAnotherWaiter(t);
+                          return DropdownMenuItem(
+                            value: t,
+                            child: Row(
+                              children: [
+                                if (lockedOther)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 6),
+                                    child: Icon(Icons.lock,
+                                        size: 13, color: StitchColors.error),
+                                  )
+                                else if (hasOpen)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 8),
+                                    child: Icon(Icons.circle,
+                                        size: 8, color: StitchColors.warning),
+                                  ),
+                                Expanded(
+                                  child: Text(
+                                    lockedOther
+                                        ? '$t · Locked'
+                                        : (hasOpen ? '$t · Open' : t),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: lockedOther
+                                          ? StitchColors.error
+                                          : (hasOpen
+                                              ? StitchColors.warningText
+                                              : StitchColors.textDark),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            final ok = store.setTable(val);
+                            if (!ok && store.lastLockNotice != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: StitchColors.error,
+                                  content: Text(store.lastLockNotice!),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  height: 38,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: () => showDialog(
+                      context: context,
+                      builder: (_) => const TableTransferMergeDialog(),
+                    ),
+                    icon: const Icon(Icons.swap_horiz, size: 16),
+                    label: const Text('Switch', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ),
+                if (store.isAdmin) ...[
+                  const SizedBox(width: 5),
+                  SizedBox(
+                    height: 38,
+                    width: 38,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(38, 38),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () =>
+                          ManageTablesAndCategoriesDialog.show(context),
+                      child: const Icon(Icons.settings, size: 17),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+
+            if (canSettle) ...[
+              const SizedBox(height: 5),
+              Builder(builder: (_) {
+                final waiters = store.staffAccounts
+                    .where((u) =>
+                        u.role == UserRole.waiter || u.role == UserRole.billing)
+                    .toList();
+                return Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: StitchColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: StitchColors.borderSubtle),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      value: tables.contains(store.activeTable)
-                          ? store.activeTable
-                          : tables.first,
+                      value: waiters.any((w) => w.id == store.assignedWaiterId)
+                          ? store.assignedWaiterId
+                          : '',
                       isExpanded: true,
-                      items: tables.map((t) {
-                        final hasOpen = store.openOrderForTable(t) != null;
-                        final lockedOther =
-                            store.isTableLockedByAnotherWaiter(t);
-                        return DropdownMenuItem(
-                          value: t,
-                          child: Row(
-                            children: [
-                              if (lockedOther)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 6),
-                                  child: Icon(Icons.lock,
-                                      size: 13, color: StitchColors.error),
-                                )
-                              else if (hasOpen)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 8),
-                                  child: Icon(Icons.circle,
-                                      size: 9, color: StitchColors.warning),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  lockedOther
-                                      ? '$t · Locked'
-                                      : (hasOpen ? '$t · Open' : t),
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: lockedOther
-                                        ? StitchColors.error
-                                        : (hasOpen
-                                            ? StitchColors.warningText
-                                            : StitchColors.textDark),
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14.5,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          final ok = store.setTable(val);
-                          if (!ok && store.lastLockNotice != null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                behavior: SnackBarBehavior.floating,
-                                backgroundColor: StitchColors.error,
-                                content: Text(store.lastLockNotice!),
-                              ),
-                            );
-                          }
-                        }
+                      style: const TextStyle(
+                          fontSize: 12, color: StitchColors.textDark),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text('Captain / Waiter: Auto (Current Staff)'),
+                        ),
+                        ...waiters.map((w) => DropdownMenuItem(
+                              value: w.id,
+                              child: Text('Captain: ${w.name}'),
+                            )),
+                      ],
+                      onChanged: (wid) {
+                        final w = waiters
+                            .where((u) => u.id == wid)
+                            .firstOrNull;
+                        store.setAssignedWaiter(w);
                       },
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 46,
-                child: OutlinedButton.icon(
-                  onPressed: () => showDialog(
-                    context: context,
-                    builder: (_) => const TableTransferMergeDialog(),
-                  ),
-                  icon: const Icon(Icons.swap_horiz, size: 17),
-                  label: const Text('Switch'),
-                ),
-              ),
-              if (store.isAdmin) ...[
-                const SizedBox(width: 6),
-                SizedBox(
-                  height: 46,
-                  width: 46,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
-                    onPressed: () =>
-                        ManageTablesAndCategoriesDialog.show(context),
-                    child: const Icon(Icons.settings, size: 18),
-                  ),
-                ),
-              ],
+                );
+              }),
             ],
-          ),
 
-          if (canSettle) ...[
             const SizedBox(height: 6),
-            Builder(builder: (_) {
-              final waiters = store.staffAccounts
-                  .where((u) => u.role == UserRole.waiter || u.role == UserRole.billing)
-                  .toList();
-              return Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: StitchColors.surfaceLow,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: StitchColors.outlineVariant),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: waiters.any((w) => w.id == store.assignedWaiterId)
-                        ? store.assignedWaiterId
-                        : '',
-                    isExpanded: true,
-                    style: const TextStyle(
-                        fontSize: 12.5, color: StitchColors.textDark),
-                    items: [
-                      const DropdownMenuItem(
-                        value: '',
-                        child: Text('Captain / Waiter: Auto (Current Staff)'),
-                      ),
-                      ...waiters.map((w) => DropdownMenuItem(
-                            value: w.id,
-                            child: Text('Captain: ${w.name}'),
-                          )),
-                    ],
-                    onChanged: (wid) {
-                      final w = waiters
-                          .where((u) => u.id == wid)
-                          .firstOrNull;
-                      store.setAssignedWaiter(w);
-                    },
-                  ),
-                ),
-              );
-            }),
-          ],
-
-          const SizedBox(height: 10),
           ];
 
           final scrollableSections = <Widget>[
-                  // Yellow Running Table Banner
-                  if (openTableOrder != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: StitchColors.warningBg,
-                        borderRadius: BorderRadius.circular(10),
-                        border:
-                            Border.all(color: StitchColors.warning, width: 1.5),
-                      ),
+            // Compact Running Table Banner
+            if (openTableOrder != null) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: StitchColors.warningBg,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: StitchColors.warning, width: 1.2),
+                ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -3100,115 +3108,112 @@ class _CartSectionState extends State<CartSection> {
                       ),
                     )
                   else
-                    ListView.separated(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: store.cart.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final item = store.cart[index];
-                        return Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: StitchColors.surfaceLow,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: StitchColors.outlineVariant,
-                              width: 1.5,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      item.displayName,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                        color: StitchColors.textDark,
-                                      ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: StitchColors.surfaceWhite,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: StitchColors.borderSubtle),
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: store.cart.length,
+                        separatorBuilder: (_, _) => const Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: StitchColors.borderSubtle,
+                        ),
+                        itemBuilder: (context, index) {
+                          final item = store.cart[index];
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: StitchColors.primarySoftBg,
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(
+                                      color: StitchColors.primaryContainer,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '₹${(item.unitPrice * item.quantity).toStringAsFixed(2)}',
+                                  child: Text(
+                                    '${item.quantity}x',
                                     style: const TextStyle(
                                       fontFamily: 'monospace',
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w800,
-                                      fontSize: 15,
-                                      color: StitchColors.textDark,
+                                      color: StitchColors.primary,
                                     ),
                                   ),
-                                ],
-                              ),
-                              if (item.kitchenNote.trim().isNotEmpty) ...[
-                                const SizedBox(height: 3),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        item.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                          color: StitchColors.textDark,
+                                        ),
+                                      ),
+                                      if (item.kitchenNote.trim().isNotEmpty)
+                                        Text(
+                                          'Note: ${item.kitchenNote}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: StitchColors.warning,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
                                 Text(
-                                  'Note: ${item.kitchenNote}',
+                                  '₹${(item.unitPrice * item.quantity).toStringAsFixed(2)}',
                                   style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: StitchColors.warning,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    color: StitchColors.textDark,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: () =>
+                                      store.removeCartItem(item.lineKey),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(3),
+                                    child: Icon(
+                                      Icons.close,
+                                      size: 16,
+                                      color: StitchColors.outline,
+                                    ),
                                   ),
                                 ),
                               ],
-                              const SizedBox(height: 8),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
-                                    children: [
-                                      _QtyStepperButton(
-                                        icon: Icons.remove,
-                                        onTap: () =>
-                                            store.updateCartItemQuantity(
-                                                item.lineKey, -1),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 14),
-                                        child: Text(
-                                          '${item.quantity}',
-                                          style: const TextStyle(
-                                            fontFamily: 'monospace',
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w800,
-                                            color: StitchColors.textDark,
-                                          ),
-                                        ),
-                                      ),
-                                      _QtyStepperButton(
-                                        icon: Icons.add,
-                                        onTap: () =>
-                                            store.updateCartItemQuantity(
-                                                item.lineKey, 1),
-                                      ),
-                                    ],
-                                  ),
-                                  TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: StitchColors.primary,
-                                    ),
-                                    onPressed: () =>
-                                        store.removeCartItem(item.lineKey),
-                                    icon: const Icon(Icons.delete_outline,
-                                        size: 18),
-                                    label: const Text('Remove'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                            ),
+                          );
+                        },
+                      ),
                     ),
 
-                  const Divider(height: 20, color: StitchColors.outlineVariant),
+                  const SizedBox(height: 8),
 
           // Guest Info (Waiter) / Customer CRM & Discount / Coupon Pill Bar (Billing/Admin)
           Builder(builder: (context) {
@@ -3222,7 +3227,7 @@ class _CartSectionState extends State<CartSection> {
               ),
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                   color: canApplyOffers && store.cartDiscountAmount > 0
                       ? StitchColors.successBg
@@ -3231,8 +3236,8 @@ class _CartSectionState extends State<CartSection> {
                   border: Border.all(
                     color: canApplyOffers && store.cartDiscountAmount > 0
                         ? StitchColors.success
-                        : StitchColors.outlineVariant,
-                    width: 1.5,
+                        : StitchColors.borderSubtle,
+                    width: 1,
                   ),
                 ),
                 child: Row(
@@ -3284,21 +3289,21 @@ class _CartSectionState extends State<CartSection> {
               ),
             );
           }),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
 
-          // Summary Box
+          // Compact Summary Box
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: StitchColors.surfaceLow,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: StitchColors.outlineVariant),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: StitchColors.borderSubtle),
             ),
             child: Column(
               children: [
                 _summaryRow('Subtotal', '₹${store.cartSubtotal.toStringAsFixed(2)}'),
                 if (store.cartDiscountAmount > 0) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   _summaryRow(
                     store.cartDiscountLabel.isNotEmpty
                         ? 'Discount (${store.cartDiscountLabel})'
@@ -3307,30 +3312,34 @@ class _CartSectionState extends State<CartSection> {
                     valueColor: StitchColors.success,
                   ),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 _summaryRow(
                   'CGST (2.5%) + SGST (2.5%)',
                   '₹${(store.cartCGST + store.cartSGST).toStringAsFixed(2)}',
                 ),
-                const SizedBox(height: 2),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
                       child: Row(
                         children: [
-                          Checkbox(
-                            value: store.includeServiceCharge,
-                            onChanged: (v) =>
-                                store.toggleServiceCharge(v ?? false),
-                            visualDensity: VisualDensity.compact,
+                          SizedBox(
+                            height: 24,
+                            width: 24,
+                            child: Checkbox(
+                              value: store.includeServiceCharge,
+                              onChanged: (v) =>
+                                  store.toggleServiceCharge(v ?? false),
+                              visualDensity: VisualDensity.compact,
+                            ),
                           ),
+                          const SizedBox(width: 4),
                           const Flexible(
                             child: Text(
                               'Service Charge (5%)',
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 12.5,
                                 color: StitchColors.textMuted,
                               ),
                             ),
@@ -3343,14 +3352,14 @@ class _CartSectionState extends State<CartSection> {
                       '₹${store.cartServiceCharge.toStringAsFixed(2)}',
                       style: const TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 13.5,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: StitchColors.textDark,
                       ),
                     ),
                   ],
                 ),
-                const Divider(height: 12, color: StitchColors.outlineVariant),
+                const Divider(height: 10, color: StitchColors.borderSubtle),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -3359,7 +3368,7 @@ class _CartSectionState extends State<CartSection> {
                         'Grand Total',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 18,
+                          fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: StitchColors.textDark,
                         ),
@@ -3374,7 +3383,7 @@ class _CartSectionState extends State<CartSection> {
                           '₹${store.cartGrandTotal.toStringAsFixed(2)}',
                           style: const TextStyle(
                             fontFamily: 'monospace',
-                            fontSize: 22,
+                            fontSize: 19,
                             fontWeight: FontWeight.w800,
                             color: StitchColors.primary,
                           ),
@@ -4047,34 +4056,6 @@ class _CartSectionState extends State<CartSection> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _QtyStepperButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-
-  const _QtyStepperButton({required this.icon, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: StitchColors.surfaceWhite,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: StitchColors.outline, width: 1.5),
-          ),
-          child: Icon(icon, size: 19, color: StitchColors.textDark),
-        ),
-      ),
     );
   }
 }
