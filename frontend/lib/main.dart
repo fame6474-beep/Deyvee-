@@ -458,19 +458,15 @@ class MainLayout extends StatelessWidget {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1440),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 14,
-                        runSpacing: 10,
-                        children: [
-                          // Brand Identity
-                          Row(
+                      child: LayoutBuilder(
+                        builder: (context, headerBox) {
+                          final compactTabs = tabs.length > 5 && headerBox.maxWidth < 1400;
+                          final brandWidget = Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
-                                width: 38,
-                                height: 38,
+                                width: 36,
+                                height: 36,
                                 decoration: BoxDecoration(
                                   color: StitchColors.primary,
                                   borderRadius: BorderRadius.circular(9),
@@ -478,14 +474,16 @@ class MainLayout extends StatelessWidget {
                                 child: const Icon(
                                   Icons.restaurant,
                                   color: Colors.white,
-                                  size: 20,
+                                  size: 19,
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 9),
                               ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxWidth: (MediaQuery.of(context).size.width - 102)
-                                      .clamp(160.0, 320.0),
+                                  maxWidth: compactTabs
+                                      ? 175
+                                      : (MediaQuery.of(context).size.width - 102)
+                                          .clamp(160.0, 280.0),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -498,19 +496,19 @@ class MainLayout extends StatelessWidget {
                                           : store.settings.restaurantName,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 15.5,
+                                      style: TextStyle(
+                                        fontSize: compactTabs ? 14 : 15.5,
                                         fontWeight: FontWeight.w800,
                                         color: StitchColors.textDark,
                                         letterSpacing: -0.2,
                                       ),
                                     ),
-                                    Text(
+                                    const Text(
                                       'Coastal Kitchen & POS Suite',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
+                                      style: TextStyle(
+                                        fontSize: 11,
                                         fontWeight: FontWeight.w500,
                                         color: StitchColors.outline,
                                       ),
@@ -519,11 +517,10 @@ class MainLayout extends StatelessWidget {
                                 ),
                               ),
                             ],
-                          ),
+                          );
 
-                          // Stitch Segmented Pill Navigation
-                          Container(
-                            padding: const EdgeInsets.all(4),
+                          final navPillsWidget = Container(
+                            padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
                               color: StitchColors.surfaceLow,
                               borderRadius: BorderRadius.circular(10),
@@ -533,7 +530,7 @@ class MainLayout extends StatelessWidget {
                               ),
                             ),
                             child: Wrap(
-                              spacing: 3,
+                              spacing: compactTabs ? 2 : 3,
                               runSpacing: 4,
                               children: List.generate(tabs.length, (i) {
                                 final t = tabs[i];
@@ -547,25 +544,26 @@ class MainLayout extends StatelessWidget {
                                     borderRadius: BorderRadius.circular(7),
                                     onTap: () => store.setNavIndex(i),
                                     child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 11, vertical: 7),
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: compactTabs ? 8 : 11,
+                                          vertical: 6.5),
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
                                             t.icon,
-                                            size: 16,
+                                            size: compactTabs ? 14.5 : 16,
                                             color: active
                                                 ? Colors.white
                                                 : StitchColors.textMuted,
                                           ),
-                                          const SizedBox(width: 6),
+                                          const SizedBox(width: 5),
                                           Text(
                                             t.label,
                                             maxLines: 1,
                                             softWrap: false,
                                             style: TextStyle(
-                                              fontSize: 13,
+                                              fontSize: compactTabs ? 12 : 13,
                                               fontWeight: active
                                                   ? FontWeight.w700
                                                   : FontWeight.w600,
@@ -581,18 +579,24 @@ class MainLayout extends StatelessWidget {
                                 );
                               }),
                             ),
-                          ),
+                          );
 
-                          // Right Utility Controls: Status Pill + Open Tables + Bell + Sign Out
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                          final userPillText = user.name.toLowerCase() ==
+                                  _roleLabel(user).toLowerCase()
+                              ? user.name
+                              : (compactTabs
+                                  ? user.name
+                                  : '${user.name} · ${_roleLabel(user)}');
+
+                          final rightUtilityWidget = Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Container(
-                                height: 34,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 11),
+                                height: 32,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 9),
                                 decoration: BoxDecoration(
                                   color: StitchColors.surfaceWhite,
                                   borderRadius: BorderRadius.circular(8),
@@ -605,8 +609,8 @@ class MainLayout extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Container(
-                                      width: 8,
-                                      height: 8,
+                                      width: 7.5,
+                                      height: 7.5,
                                       decoration: BoxDecoration(
                                         color: store.transportMode ==
                                                 SyncTransportMode.cloudInternet
@@ -619,11 +623,11 @@ class MainLayout extends StatelessWidget {
                                         shape: BoxShape.circle,
                                       ),
                                     ),
-                                    const SizedBox(width: 7),
+                                    const SizedBox(width: 6),
                                     Text(
-                                      '${user.name} · ${_roleLabel(user)}',
+                                      userPillText,
                                       style: const TextStyle(
-                                        fontSize: 12.5,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.w700,
                                         color: StitchColors.textDark,
                                       ),
@@ -631,15 +635,16 @@ class MainLayout extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              Text(
-                                DateFormat('HH:mm').format(DateTime.now()),
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: StitchColors.outline,
+                              if (!compactTabs)
+                                Text(
+                                  DateFormat('HH:mm').format(DateTime.now()),
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: StitchColors.outline,
+                                  ),
                                 ),
-                              ),
                               if (store.openOrders.isNotEmpty)
                                 Material(
                                   color: StitchColors.warningBg,
@@ -649,9 +654,9 @@ class MainLayout extends StatelessWidget {
                                     onTap: () =>
                                         _showOpenTablesDialog(context, store),
                                     child: Container(
-                                      height: 34,
+                                      height: 32,
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 10),
+                                          horizontal: 9),
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(8),
                                         border: Border.all(
@@ -665,14 +670,14 @@ class MainLayout extends StatelessWidget {
                                         children: [
                                           const Icon(
                                             Icons.table_restaurant,
-                                            size: 15,
+                                            size: 14,
                                             color: StitchColors.warningText,
                                           ),
-                                          const SizedBox(width: 5),
+                                          const SizedBox(width: 4),
                                           Text(
                                             '${store.openOrders.length} Open',
                                             style: const TextStyle(
-                                              fontSize: 12,
+                                              fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
                                               color: StitchColors.warningText,
                                             ),
@@ -686,11 +691,12 @@ class MainLayout extends StatelessWidget {
                                 alignment: Alignment.center,
                                 children: [
                                   SizedBox(
-                                    height: 34,
-                                    width: 34,
+                                    height: 32,
+                                    width: 32,
                                     child: OutlinedButton(
                                       style: OutlinedButton.styleFrom(
                                         padding: EdgeInsets.zero,
+                                        minimumSize: const Size(32, 32),
                                         side: const BorderSide(
                                           color: StitchColors.outlineVariant,
                                           width: 1,
@@ -701,7 +707,7 @@ class MainLayout extends StatelessWidget {
                                       child: const Icon(
                                         Icons.notifications_outlined,
                                         color: StitchColors.textMuted,
-                                        size: 18,
+                                        size: 17,
                                       ),
                                     ),
                                   ),
@@ -720,7 +726,7 @@ class MainLayout extends StatelessWidget {
                                         child: Text(
                                           '${store.unreadNotifications}',
                                           style: const TextStyle(
-                                            fontSize: 9.5,
+                                            fontSize: 9,
                                             fontWeight: FontWeight.bold,
                                             color: Colors.white,
                                           ),
@@ -730,27 +736,59 @@ class MainLayout extends StatelessWidget {
                                 ],
                               ),
                               SizedBox(
-                                height: 34,
+                                height: 32,
                                 child: OutlinedButton.icon(
                                   style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(0, 34),
+                                    minimumSize: const Size(0, 32),
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 10),
+                                        horizontal: 9),
                                     side: const BorderSide(
                                       color: StitchColors.outlineVariant,
                                     ),
                                   ),
                                   onPressed: () => store.logout(),
-                                  icon: const Icon(Icons.logout, size: 15),
+                                  icon: const Icon(Icons.logout, size: 14),
                                   label: const Text(
                                     'Sign Out',
-                                    style: TextStyle(fontSize: 12.5),
+                                    style: TextStyle(fontSize: 12),
                                   ),
                                 ),
                               ),
                             ],
-                          ),
-                        ],
+                          );
+
+                          if (headerBox.maxWidth >= 1180) {
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                brandWidget,
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: navPillsWidget,
+                                    ),
+                                  ),
+                                ),
+                                rightUtilityWidget,
+                              ],
+                            );
+                          }
+
+                          return Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 12,
+                            runSpacing: 10,
+                            children: [
+                              brandWidget,
+                              navPillsWidget,
+                              rightUtilityWidget,
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),

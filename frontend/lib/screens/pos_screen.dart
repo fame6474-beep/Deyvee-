@@ -284,15 +284,21 @@ class _POSScreenState extends State<POSScreen> {
       _tableStateVisual(POSStore store, String table) {
     final openOrder = store.openOrderForTable(table);
     final elapsedMins = openOrder != null
-        ? DateTime.now().difference(openOrder.createdAt).inMinutes
+        ? DateTime.now()
+            .difference(openOrder.createdAt)
+            .inMinutes
+            .clamp(0, 999999)
         : 0;
+    final elapsedLabel = elapsedMins >= 1440
+        ? '${elapsedMins ~/ 1440}d'
+        : (elapsedMins >= 60 ? '${elapsedMins ~/ 60}h' : '${elapsedMins}m');
     switch (store.tableStatus(table)) {
       case TableVisualStatus.runningKot:
         return (
           bg: StitchColors.surfaceWhite,
           border: const Color(0xFFD97706),
           text: StitchColors.warningText,
-          label: 'Cooking · ${elapsedMins}m',
+          label: 'Cooking · $elapsedLabel',
           icon: Icons.soup_kitchen,
         );
       case TableVisualStatus.running:
@@ -300,7 +306,7 @@ class _POSScreenState extends State<POSScreen> {
           bg: StitchColors.surfaceWhite,
           border: StitchColors.primary,
           text: StitchColors.primary,
-          label: 'Running · ${elapsedMins}m',
+          label: 'Running · $elapsedLabel',
           icon: Icons.people,
         );
       case TableVisualStatus.printed:
@@ -308,7 +314,7 @@ class _POSScreenState extends State<POSScreen> {
           bg: StitchColors.surfaceWhite,
           border: StitchColors.success,
           text: StitchColors.successText,
-          label: 'Ready to Pay · ${elapsedMins}m',
+          label: 'Ready to Pay · $elapsedLabel',
           icon: Icons.receipt_long,
         );
       case TableVisualStatus.paid:
@@ -756,7 +762,7 @@ class _POSScreenState extends State<POSScreen> {
                                           const SizedBox(height: 4),
                                           Text(
                                             isOccupied
-                                                ? '$zone · ${openOrder.paxCount} guests · $itemCount items${waiterOwner != null ? " · $waiterOwner" : ""}'
+                                                ? '$zone · ${openOrder.paxCount} guests · ${itemCount == 1 ? '1 item' : '$itemCount items'}${waiterOwner != null ? " · $waiterOwner" : ""}'
                                                 : (restrictedArea
                                                     ? 'Zone restricted'
                                                     : '$zone · Ready for seating'),
