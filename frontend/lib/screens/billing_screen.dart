@@ -614,18 +614,50 @@ class _BillingScreenState extends State<BillingScreen> {
           final leftList = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Bills & Receipts',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  color: StitchColors.textDark,
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Select any bill to settle, print, save PDF, or send via WhatsApp.',
-                style: TextStyle(color: StitchColors.textMuted, fontSize: 14),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Bills & Receipts',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: StitchColors.textDark,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Select any bill to settle, split, print, or save PDF.',
+                        style: TextStyle(
+                            color: StitchColors.textMuted, fontSize: 13.5),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceWhite,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: StitchColors.borderSubtle),
+                    ),
+                    child: Text(
+                      'Open ₹${store.openOrders.fold<double>(0, (s, o) => s + o.total).toStringAsFixed(0)}  |  Today ₹${store.todayRevenue.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: StitchColors.success,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               TextField(
@@ -637,37 +669,54 @@ class _BillingScreenState extends State<BillingScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  'All',
-                  'Open',
-                  'Due',
-                  'Returned',
-                  'UPI',
-                  'Cash',
-                  'Card',
-                  'Split',
-                ].map((mode) {
-                  final active = _paymentFilter == mode;
-                  return ChoiceChip(
-                    label: Text(
-                      mode == 'Open'
-                          ? 'Open Tables'
-                          : (mode == 'Due' ? 'Due Credit' : mode),
-                      style: TextStyle(
-                        color: active ? Colors.white : StitchColors.textDark,
-                        fontWeight: FontWeight.w600,
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: StitchColors.surfaceWhite,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: StitchColors.borderSubtle),
+                ),
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    'All',
+                    'Open',
+                    'Due',
+                    'Returned',
+                    'UPI',
+                    'Cash',
+                    'Card',
+                    'Split',
+                  ].map((mode) {
+                    final active = _paymentFilter == mode;
+                    final label = mode == 'Open'
+                        ? 'Open Tables'
+                        : (mode == 'Due' ? 'Due Credit' : mode);
+                    return Material(
+                      color:
+                          active ? StitchColors.primary : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => setState(() => _paymentFilter = mode),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color:
+                                  active ? Colors.white : StitchColors.textDark,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                    selected: active,
-                    selectedColor: StitchColors.primary,
-                    backgroundColor: StitchColors.surfaceWhite,
-                    checkmarkColor: Colors.white,
-                    onSelected: (_) => setState(() => _paymentFilter = mode),
-                  );
-                }).toList(),
+                    );
+                  }).toList(),
+                ),
               ),
               const SizedBox(height: 12),
               Expanded(

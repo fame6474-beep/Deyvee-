@@ -443,49 +443,49 @@ class MainLayout extends StatelessWidget {
                     ),
                   ),
 
-                // Top Utility Header (scrolls smoothly out of view on scroll)
+                // Stitch Restaurant Operations Header (Single crisp bar + segmented pill nav)
                 Container(
                   width: double.infinity,
                   decoration: const BoxDecoration(
                     color: StitchColors.surfaceWhite,
                     border: Border(
                       bottom: BorderSide(
-                          color: StitchColors.outlineVariant, width: 1.5),
+                          color: StitchColors.borderSubtle, width: 1),
                     ),
                   ),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1440),
                       child: Wrap(
                         alignment: WrapAlignment.spaceBetween,
                         crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 12,
+                        spacing: 14,
                         runSpacing: 10,
                         children: [
-                          // Brand Identity + Status
+                          // Brand Identity
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
-                                width: 42,
-                                height: 42,
+                                width: 38,
+                                height: 38,
                                 decoration: BoxDecoration(
                                   color: StitchColors.primary,
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(9),
                                 ),
                                 child: const Icon(
                                   Icons.restaurant,
                                   color: Colors.white,
-                                  size: 22,
+                                  size: 20,
                                 ),
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 10),
                               ConstrainedBox(
                                 constraints: BoxConstraints(
                                   maxWidth: (MediaQuery.of(context).size.width - 102)
-                                      .clamp(160.0, 520.0),
+                                      .clamp(160.0, 320.0),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -496,65 +496,24 @@ class MainLayout extends StatelessWidget {
                                               'DEYVEE HOTEL'
                                           ? 'Deyvee Hotel Restaurant'
                                           : store.settings.restaurantName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 18,
+                                        fontSize: 15.5,
                                         fontWeight: FontWeight.w800,
                                         color: StitchColors.textDark,
+                                        letterSpacing: -0.2,
                                       ),
                                     ),
-                                    Wrap(
-                                      spacing: 4,
-                                      runSpacing: 2,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 8,
-                                              height: 8,
-                                              decoration: BoxDecoration(
-                                                color: store.transportMode ==
-                                                        SyncTransportMode
-                                                            .cloudInternet
-                                                    ? StitchColors.success
-                                                    : (store.transportMode ==
-                                                            SyncTransportMode
-                                                                .wifiLanFailover
-                                                        ? StitchColors.warning
-                                                        : StitchColors.error),
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              store.syncModeLabel,
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: store.transportMode ==
-                                                        SyncTransportMode
-                                                            .cloudInternet
-                                                    ? StitchColors.success
-                                                    : (store.transportMode ==
-                                                            SyncTransportMode
-                                                                .wifiLanFailover
-                                                        ? StitchColors.warning
-                                                        : StitchColors.error),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        Text(
-                                          '· ${_roleLabel(user)}',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: StitchColors.textMuted,
-                                          ),
-                                        ),
-                                      ],
+                                    Text(
+                                      'Coastal Kitchen & POS Suite',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: StitchColors.outline,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -562,27 +521,139 @@ class MainLayout extends StatelessWidget {
                             ],
                           ),
 
-                          // Right Utility Controls
+                          // Stitch Segmented Pill Navigation
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: StitchColors.borderSubtle,
+                                width: 1,
+                              ),
+                            ),
+                            child: Wrap(
+                              spacing: 3,
+                              runSpacing: 4,
+                              children: List.generate(tabs.length, (i) {
+                                final t = tabs[i];
+                                final active = i == safeIndex;
+                                return Material(
+                                  color: active
+                                      ? StitchColors.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(7),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(7),
+                                    onTap: () => store.setNavIndex(i),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 11, vertical: 7),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            t.icon,
+                                            size: 16,
+                                            color: active
+                                                ? Colors.white
+                                                : StitchColors.textMuted,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            t.label,
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: active
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w600,
+                                              color: active
+                                                  ? Colors.white
+                                                  : StitchColors.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ),
+
+                          // Right Utility Controls: Status Pill + Open Tables + Bell + Sign Out
                           Wrap(
-                            spacing: 10,
+                            spacing: 8,
                             runSpacing: 8,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              Container(
+                                height: 34,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 11),
+                                decoration: BoxDecoration(
+                                  color: StitchColors.surfaceWhite,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: StitchColors.outlineVariant,
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: store.transportMode ==
+                                                SyncTransportMode.cloudInternet
+                                            ? StitchColors.success
+                                            : (store.transportMode ==
+                                                    SyncTransportMode
+                                                        .wifiLanFailover
+                                                ? StitchColors.warning
+                                                : StitchColors.error),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      '${user.name} · ${_roleLabel(user)}',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: StitchColors.textDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                DateFormat('HH:mm').format(DateTime.now()),
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: StitchColors.outline,
+                                ),
+                              ),
                               if (store.openOrders.isNotEmpty)
                                 Material(
                                   color: StitchColors.warningBg,
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius: BorderRadius.circular(8),
                                   child: InkWell(
-                                    borderRadius: BorderRadius.circular(999),
+                                    borderRadius: BorderRadius.circular(8),
                                     onTap: () =>
                                         _showOpenTablesDialog(context, store),
                                     child: Container(
-                                      height: 36,
+                                      height: 34,
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 14),
+                                          horizontal: 10),
                                       decoration: BoxDecoration(
-                                        borderRadius:
-                                            BorderRadius.circular(999),
+                                        borderRadius: BorderRadius.circular(8),
                                         border: Border.all(
                                           color: StitchColors.warning
                                               .withValues(alpha: 0.35),
@@ -594,15 +665,15 @@ class MainLayout extends StatelessWidget {
                                         children: [
                                           const Icon(
                                             Icons.table_restaurant,
-                                            size: 16,
+                                            size: 15,
                                             color: StitchColors.warningText,
                                           ),
-                                          const SizedBox(width: 6),
+                                          const SizedBox(width: 5),
                                           Text(
-                                            '${store.openOrders.length} Open Table${store.openOrders.length == 1 ? '' : 's'}',
+                                            '${store.openOrders.length} Open',
                                             style: const TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
                                               color: StitchColors.warningText,
                                             ),
                                           ),
@@ -615,8 +686,8 @@ class MainLayout extends StatelessWidget {
                                 alignment: Alignment.center,
                                 children: [
                                   SizedBox(
-                                    height: 38,
-                                    width: 38,
+                                    height: 34,
+                                    width: 34,
                                     child: OutlinedButton(
                                       style: OutlinedButton.styleFrom(
                                         padding: EdgeInsets.zero,
@@ -630,17 +701,17 @@ class MainLayout extends StatelessWidget {
                                       child: const Icon(
                                         Icons.notifications_outlined,
                                         color: StitchColors.textMuted,
-                                        size: 19,
+                                        size: 18,
                                       ),
                                     ),
                                   ),
                                   if (store.unreadNotifications > 0)
                                     Positioned(
-                                      right: 2,
-                                      top: 2,
+                                      right: 1,
+                                      top: 1,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 5, vertical: 1),
+                                            horizontal: 4, vertical: 1),
                                         decoration: BoxDecoration(
                                           color: StitchColors.error,
                                           borderRadius:
@@ -649,7 +720,7 @@ class MainLayout extends StatelessWidget {
                                         child: Text(
                                           '${store.unreadNotifications}',
                                           style: const TextStyle(
-                                            fontSize: 10,
+                                            fontSize: 9.5,
                                             fontWeight: FontWeight.bold,
                                             color: Colors.white,
                                           ),
@@ -659,88 +730,27 @@ class MainLayout extends StatelessWidget {
                                 ],
                               ),
                               SizedBox(
-                                height: 40,
+                                height: 34,
                                 child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(0, 34),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    side: const BorderSide(
+                                      color: StitchColors.outlineVariant,
+                                    ),
+                                  ),
                                   onPressed: () => store.logout(),
-                                  icon: const Icon(Icons.logout, size: 18),
-                                  label: const Text('Sign Out'),
+                                  icon: const Icon(Icons.logout, size: 15),
+                                  label: const Text(
+                                    'Sign Out',
+                                    style: TextStyle(fontSize: 12.5),
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ],
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Single Top Navigation Underline Tab Strip (matches Stitch Professional Light UI)
-                Container(
-                  width: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: StitchColors.surfaceWhite,
-                    border: Border(
-                      bottom: BorderSide(
-                          color: StitchColors.outlineVariant, width: 1),
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1440),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Wrap(
-                          spacing: 18,
-                          runSpacing: 2,
-                          children: List.generate(tabs.length, (i) {
-                            final t = tabs[i];
-                            final active = i == safeIndex;
-                            return InkWell(
-                              onTap: () => store.setNavIndex(i),
-                              child: Container(
-                                height: 42,
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    bottom: BorderSide(
-                                      color: active
-                                          ? StitchColors.primary
-                                          : Colors.transparent,
-                                      width: 2.5,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      t.icon,
-                                      size: 17,
-                                      color: active
-                                          ? StitchColors.primary
-                                          : StitchColors.textMuted,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      t.label,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: active
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: active
-                                            ? StitchColors.primary
-                                            : StitchColors.textMuted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }),
-                        ),
                       ),
                     ),
                   ),

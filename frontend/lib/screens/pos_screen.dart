@@ -289,31 +289,31 @@ class _POSScreenState extends State<POSScreen> {
     switch (store.tableStatus(table)) {
       case TableVisualStatus.runningKot:
         return (
-          bg: StitchColors.warningBg,
-          border: StitchColors.warning,
+          bg: StitchColors.surfaceWhite,
+          border: const Color(0xFFD97706),
           text: StitchColors.warningText,
-          label: 'Running KOT · ${elapsedMins}m',
+          label: 'Cooking · ${elapsedMins}m',
           icon: Icons.soup_kitchen,
         );
       case TableVisualStatus.running:
         return (
-          bg: StitchColors.primaryContainer,
+          bg: StitchColors.surfaceWhite,
           border: StitchColors.primary,
-          text: StitchColors.primaryDark,
+          text: StitchColors.primary,
           label: 'Running · ${elapsedMins}m',
           icon: Icons.people,
         );
       case TableVisualStatus.printed:
         return (
-          bg: StitchColors.successBg,
+          bg: StitchColors.surfaceWhite,
           border: StitchColors.success,
           text: StitchColors.successText,
-          label: 'Bill Printed · ${elapsedMins}m',
+          label: 'Ready to Pay · ${elapsedMins}m',
           icon: Icons.receipt_long,
         );
       case TableVisualStatus.paid:
         return (
-          bg: const Color(0xFFFFEDD5),
+          bg: StitchColors.surfaceWhite,
           border: const Color(0xFFEA580C),
           text: const Color(0xFF9A3412),
           label: 'Paid · Tap for New',
@@ -322,34 +322,34 @@ class _POSScreenState extends State<POSScreen> {
       case TableVisualStatus.blank:
         return (
           bg: StitchColors.surfaceWhite,
-          border: StitchColors.outlineVariant,
-          text: StitchColors.successText,
-          label: 'Blank · Tap to Start',
+          border: StitchColors.borderSubtle,
+          text: StitchColors.textMuted,
+          label: 'Available',
           icon: Icons.table_restaurant,
         );
     }
   }
 
-  Widget _legendDot(Color bg, Color border, String label) {
+  Widget _legendDot(Color dotColor, Color border, String label) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 12,
-          height: 12,
+          width: 10,
+          height: 10,
           decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: border, width: 1.5),
+            color: dotColor,
+            shape: BoxShape.circle,
+            border: Border.all(color: border, width: 1),
           ),
         ),
-        const SizedBox(width: 5),
+        const SizedBox(width: 6),
         Text(
           label,
           style: const TextStyle(
-            fontSize: 12,
+            fontSize: 12.5,
             fontWeight: FontWeight.w600,
-            color: StitchColors.textMuted,
+            color: StitchColors.textDark,
           ),
         ),
       ],
@@ -366,6 +366,9 @@ class _POSScreenState extends State<POSScreen> {
         ? store.tableZones
         : store.tableZones.where((z) => z == _zoneFilter).toList();
     final canSettle = store.currentUser?.role.canSettleBills ?? false;
+    final availableCount =
+        allTables.where((t) => store.openOrderForTable(t) == null).length;
+    final occupiedCount = allTables.length - availableCount;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -397,14 +400,15 @@ class _POSScreenState extends State<POSScreen> {
                             Text(
                               'Table View & Floor Zones',
                               style: TextStyle(
-                                fontSize: 23,
+                                fontSize: 22,
                                 fontWeight: FontWeight.w800,
                                 color: StitchColors.textDark,
+                                letterSpacing: -0.3,
                               ),
                             ),
                             SizedBox(height: 3),
                             Text(
-                              'Tap any table to take orders. Waiter-owned tables stay locked until customer bill is settled.',
+                              'Tap any table to start a new order or add items to an open check.',
                               style: TextStyle(
                                 color: StitchColors.textMuted,
                                 fontSize: 13.5,
@@ -415,8 +419,61 @@ class _POSScreenState extends State<POSScreen> {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            // Segmented Zone Tabs (matches Stitch Waiter Floor Tables)
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: StitchColors.surfaceWhite,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: StitchColors.borderSubtle),
+                              ),
+                              child: Wrap(
+                                spacing: 3,
+                                runSpacing: 4,
+                                children: zones.map((z) {
+                                  final selected = _zoneFilter == z;
+                                  final label =
+                                      z == 'All' ? 'All Zones' : z;
+                                  return Material(
+                                    color: selected
+                                        ? StitchColors.primarySoftBg
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(7),
+                                      onTap: () {
+                                        setState(() => _zoneFilter = z);
+                                        if (_tableBoardScrollCtrl.hasClients) {
+                                          _tableBoardScrollCtrl.jumpTo(0);
+                                        }
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 11, vertical: 6),
+                                        child: Text(
+                                          label,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w600,
+                                            color: selected
+                                                ? StitchColors.primary
+                                                : StitchColors.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
                             OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 38)),
                               onPressed: () {
                                 store.setOrderType('Delivery');
                                 setState(() => _showTableFirst = false);
@@ -425,6 +482,8 @@ class _POSScreenState extends State<POSScreen> {
                               label: const Text('Delivery'),
                             ),
                             OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 38)),
                               onPressed: () {
                                 store.setOrderType('Pick Up');
                                 setState(() => _showTableFirst = false);
@@ -434,6 +493,8 @@ class _POSScreenState extends State<POSScreen> {
                             ),
                             if (store.isAdmin)
                               ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                    minimumSize: const Size(0, 38)),
                                 onPressed: () =>
                                     ManageTablesAndCategoriesDialog.show(
                                         context),
@@ -446,13 +507,13 @@ class _POSScreenState extends State<POSScreen> {
                     ),
                     const SizedBox(height: 12),
                     Container(
+                      width: double.infinity,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
                         color: StitchColors.surfaceWhite,
                         borderRadius: BorderRadius.circular(10),
-                        border:
-                            Border.all(color: StitchColors.outlineVariant),
+                        border: Border.all(color: StitchColors.borderSubtle),
                       ),
                       child: Wrap(
                         alignment: WrapAlignment.spaceBetween,
@@ -461,56 +522,66 @@ class _POSScreenState extends State<POSScreen> {
                         runSpacing: 10,
                         children: [
                           Wrap(
-                            spacing: 14,
+                            spacing: 16,
                             runSpacing: 8,
                             children: [
-                              _legendDot(StitchColors.surfaceWhite,
-                                  StitchColors.outlineVariant, 'Blank Table'),
-                              _legendDot(StitchColors.warningBg,
-                                  StitchColors.warning, 'Running KOT'),
-                              _legendDot(StitchColors.primaryContainer,
-                                  StitchColors.primary, 'Running Table'),
-                              _legendDot(StitchColors.successBg,
-                                  StitchColors.success, 'Printed Table'),
-                              _legendDot(const Color(0xFFFFEDD5),
-                                  const Color(0xFFEA580C), 'Paid Table'),
+                              _legendDot(StitchColors.surfaceHigh,
+                                  StitchColors.outline, 'Available ($availableCount)'),
+                              _legendDot(const Color(0xFFD97706),
+                                  StitchColors.warning, 'Cooking / Occupied ($occupiedCount)'),
+                              _legendDot(StitchColors.primary,
+                                  StitchColors.primaryDark, 'Running'),
+                              _legendDot(StitchColors.success,
+                                  StitchColors.successText, 'Ready to Pay'),
                             ],
                           ),
-                          Wrap(
-                            spacing: 6,
-                            children: ['All', 'Occupied', 'Available'].map((f) {
-                              return ChoiceChip(
-                                label: Text(f),
-                                selected: _tableFilter == f,
-                                onSelected: (_) {
-                                  setState(() => _tableFilter = f);
-                                  if (_tableBoardScrollCtrl.hasClients) {
-                                    _tableBoardScrollCtrl.jumpTo(0);
-                                  }
-                                },
-                              );
-                            }).toList(),
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(8),
+                              border:
+                                  Border.all(color: StitchColors.borderSubtle),
+                            ),
+                            child: Wrap(
+                              spacing: 2,
+                              children:
+                                  ['All', 'Occupied', 'Available'].map((f) {
+                                final selected = _tableFilter == f;
+                                return Material(
+                                  color: selected
+                                      ? StitchColors.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () {
+                                      setState(() => _tableFilter = f);
+                                      if (_tableBoardScrollCtrl.hasClients) {
+                                        _tableBoardScrollCtrl.jumpTo(0);
+                                      }
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 5),
+                                      child: Text(
+                                        f,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: selected
+                                              ? Colors.white
+                                              : StitchColors.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: zones.map((z) {
-                        final selected = _zoneFilter == z;
-                        return FilterChip(
-                          label: Text(z == 'All' ? 'All Zones' : z),
-                          selected: selected,
-                          onSelected: (_) {
-                            setState(() => _zoneFilter = z);
-                            if (_tableBoardScrollCtrl.hasClients) {
-                              _tableBoardScrollCtrl.jumpTo(0);
-                            }
-                          },
-                        );
-                      }).toList(),
                     ),
                   ],
                 ),
@@ -538,7 +609,7 @@ class _POSScreenState extends State<POSScreen> {
                           Text(
                             zone,
                             style: const TextStyle(
-                              fontSize: 16,
+                              fontSize: 15,
                               fontWeight: FontWeight.w800,
                               color: StitchColors.primary,
                             ),
@@ -570,7 +641,7 @@ class _POSScreenState extends State<POSScreen> {
                     sliver: SliverGrid(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: cols,
-                        mainAxisExtent: 158,
+                        mainAxisExtent: 174,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
                       ),
@@ -591,26 +662,38 @@ class _POSScreenState extends State<POSScreen> {
                                       s +
                                       ((i['quantity'] as num?)?.toInt() ?? 1)) ??
                               0;
+                          final status = store.tableStatus(t);
+                          final pillBg = lockedByOther
+                              ? StitchColors.errorBg
+                              : (status == TableVisualStatus.runningKot
+                                  ? StitchColors.warningBg
+                                  : (status == TableVisualStatus.running
+                                      ? StitchColors.primaryContainer
+                                      : (status == TableVisualStatus.printed
+                                          ? StitchColors.successBg
+                                          : (status == TableVisualStatus.paid
+                                              ? const Color(0xFFFFEDD5)
+                                              : StitchColors.surfaceLow))));
 
                           return Opacity(
                             key: ValueKey('table-tile-$t'),
                             opacity: restrictedArea ? 0.55 : 1.0,
                             child: Material(
-                              color: vis.bg,
-                              borderRadius: BorderRadius.circular(14),
+                              color: StitchColors.surfaceWhite,
+                              borderRadius: BorderRadius.circular(12),
                               child: InkWell(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(12),
                                 onTap: () =>
                                     _onWaiterTableSelected(context, store, t),
                                 child: Container(
                                   padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: lockedByOther
                                           ? StitchColors.error
                                           : vis.border,
-                                      width: isOccupied ? 1.8 : 1.3,
+                                      width: isOccupied ? 1.6 : 1,
                                     ),
                                   ),
                                   child: Column(
@@ -619,152 +702,156 @@ class _POSScreenState extends State<POSScreen> {
                                     mainAxisAlignment:
                                         MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          Expanded(
-                                            child: Text(
-                                              t,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.w800,
-                                                color: StitchColors.textDark,
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  t,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 16.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: status ==
+                                                            TableVisualStatus
+                                                                .running
+                                                        ? StitchColors.primary
+                                                        : StitchColors.textDark,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: pillBg,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  lockedByOther
+                                                      ? 'Locked'
+                                                      : vis.label,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: lockedByOther
+                                                        ? StitchColors.errorText
+                                                        : vis.text,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          if (lockedByOther)
-                                            const Icon(Icons.lock,
-                                                color: StitchColors.error,
-                                                size: 18)
-                                          else
-                                            Icon(vis.icon,
-                                                color: vis.text, size: 20),
-                                        ],
-                                      ),
-                                      if (isOccupied) ...[
-                                        Text(
-                                          '${openOrder.id} · $itemCount items · ${openOrder.paxCount} Pax',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: vis.text,
-                                          ),
-                                        ),
-                                        if (waiterOwner != null)
+                                          const SizedBox(height: 4),
                                           Text(
-                                            lockedByOther
-                                                ? 'Locked by $waiterOwner'
-                                                : 'Waiter: $waiterOwner',
+                                            isOccupied
+                                                ? '$zone · ${openOrder.paxCount} guests · $itemCount items${waiterOwner != null ? " · $waiterOwner" : ""}'
+                                                : (restrictedArea
+                                                    ? 'Zone restricted'
+                                                    : '$zone · Ready for seating'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: lockedByOther
-                                                  ? StitchColors.error
-                                                  : vis.text,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: StitchColors.textMuted,
                                             ),
                                           ),
+                                        ],
+                                      ),
+                                      if (isOccupied)
                                         Row(
                                           mainAxisAlignment:
                                               MainAxisAlignment.spaceBetween,
                                           children: [
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.8),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                vis.label,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: vis.text,
-                                                ),
+                                            Text(
+                                              '₹${openOrder.total.toStringAsFixed(2)}',
+                                              style: const TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: StitchColors.textDark,
                                               ),
                                             ),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (canSettle)
-                                                  InkWell(
-                                                    onTap: () async {
-                                                      await store.markBillPrinted(
-                                                          openOrder.id);
-                                                      if (!context.mounted) {
-                                                        return;
-                                                      }
-                                                      await ReceiptPreviewDialog
-                                                          .show(context,
-                                                              openOrder);
-                                                    },
-                                                    child: Padding(
-                                                      padding:
-                                                          const EdgeInsets.only(
-                                                              right: 6),
-                                                      child: Icon(
-                                                        Icons.print,
-                                                        size: 17,
-                                                        color: vis.text,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                Text(
-                                                  '₹${openOrder.total.toStringAsFixed(0)}',
-                                                  style: TextStyle(
-                                                    fontFamily: 'monospace',
-                                                    fontSize: 16,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: vis.text,
-                                                  ),
+                                            if (canSettle)
+                                              InkWell(
+                                                onTap: () async {
+                                                  await store.markBillPrinted(
+                                                      openOrder.id);
+                                                  if (!context.mounted) {
+                                                    return;
+                                                  }
+                                                  await ReceiptPreviewDialog
+                                                      .show(context, openOrder);
+                                                },
+                                                child: const Icon(
+                                                  Icons.print_outlined,
+                                                  size: 18,
+                                                  color:
+                                                      StitchColors.textMuted,
                                                 ),
-                                              ],
-                                            ),
+                                              ),
                                           ],
                                         ),
-                                      ] else ...[
-                                        Text(
-                                          restrictedArea
-                                              ? 'Zone restricted'
-                                              : 'Ready for seating',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: StitchColors.textMuted,
+                                      Container(
+                                        width: double.infinity,
+                                        height: 36,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: !isOccupied
+                                              ? StitchColors.surfaceLow
+                                              : (status ==
+                                                      TableVisualStatus.printed
+                                                  ? StitchColors.surfaceWhite
+                                                  : (lockedByOther
+                                                      ? StitchColors.errorBg
+                                                      : StitchColors.primary)),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: (!isOccupied ||
+                                                  status ==
+                                                      TableVisualStatus.printed)
+                                              ? Border.all(
+                                                  color: StitchColors
+                                                      .borderSubtle,
+                                                )
+                                              : null,
+                                        ),
+                                        child: Text(
+                                          !isOccupied
+                                              ? 'Start Order'
+                                              : (lockedByOther
+                                                  ? 'Occupied ($waiterOwner)'
+                                                  : (status ==
+                                                          TableVisualStatus
+                                                              .printed
+                                                      ? 'View Bill'
+                                                      : 'Open Order')),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: !isOccupied
+                                                ? StitchColors.textDark
+                                                : (status ==
+                                                        TableVisualStatus
+                                                            .printed
+                                                    ? StitchColors.textDark
+                                                    : (lockedByOther
+                                                        ? StitchColors.errorText
+                                                        : Colors.white)),
                                           ),
                                         ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 9, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: store.tableStatus(t) ==
-                                                    TableVisualStatus.paid
-                                                ? Colors.white
-                                                    .withValues(alpha: 0.8)
-                                                : StitchColors.successBg,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            vis.label,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: vis.text,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -798,18 +885,30 @@ class _POSScreenState extends State<POSScreen> {
       final bannerOffset =
           store.transportMode == SyncTransportMode.wifiLanFailover ? 34.0 : 0.0;
       final cartViewportHeight =
-          (height - 158.0 - bannerOffset).clamp(420.0, 960.0);
+          (height - 108.0 - bannerOffset).clamp(420.0, 960.0);
+      final showCategorySidebar = width >= 1120;
       return Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (showCategorySidebar) ...[
+              SizedBox(
+                width: 184,
+                height: cartViewportHeight,
+                child: _StitchCategorySidebar(
+                  onOpenTables: () => setState(() => _showTableFirst = true),
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
             Expanded(
               flex: 7,
               child: SizedBox(
                 height: cartViewportHeight,
                 child: ProductGrid(
                   onOpenTables: () => setState(() => _showTableFirst = true),
+                  hideCategoryPills: showCategorySidebar,
                 ),
               ),
             ),
@@ -852,10 +951,203 @@ class _POSScreenState extends State<POSScreen> {
   }
 }
 
-class ProductGrid extends StatefulWidget {
+class _StitchCategorySidebar extends StatelessWidget {
   final VoidCallback? onOpenTables;
 
-  const ProductGrid({super.key, this.onOpenTables});
+  const _StitchCategorySidebar({this.onOpenTables});
+
+  int _countForCategory(POSStore store, String cat) {
+    if (cat == 'All') return store.allProducts.length;
+    if (cat == 'Favorites') {
+      return store.allProducts.where((p) => p.isFavorite).length;
+    }
+    return store.allProducts.where((p) => p.category == cat).length;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<POSStore>();
+    final categories = [
+      'All',
+      'Favorites',
+      ...store.currentCategories
+          .where((c) => c != 'All' && c != 'Favorites'),
+    ];
+    final currentZone = store.areaForTable(store.activeTable);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text(
+            'CATEGORIES',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: StitchColors.outline,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            itemCount: categories.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (_, idx) {
+              final cat = categories[idx];
+              final active = store.selectedCategory == cat;
+              final count = _countForCategory(store, cat);
+              final isFav = cat == 'Favorites';
+              return Material(
+                color: active
+                    ? StitchColors.primarySoftBg
+                    : StitchColors.surfaceWhite,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => store.setCategory(cat),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: active
+                            ? StitchColors.primary
+                            : StitchColors.borderSubtle,
+                        width: active ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        if (isFav) ...[
+                          Icon(
+                            Icons.star,
+                            size: 14,
+                            color: active
+                                ? StitchColors.primary
+                                : StitchColors.warning,
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Expanded(
+                          child: Text(
+                            cat,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight:
+                                  active ? FontWeight.w700 : FontWeight.w600,
+                              color: active
+                                  ? StitchColors.primary
+                                  : StitchColors.textDark,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: active
+                                ? StitchColors.primary
+                                : StitchColors.outline,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceWhite,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: StitchColors.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Current Table',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: StitchColors.outline,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      store.activeTable,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: StitchColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${store.activePaxCount} Guests · $currentZone',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: StitchColors.textMuted,
+                ),
+              ),
+              if (onOpenTables != null) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 32,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      side: const BorderSide(color: StitchColors.borderSubtle),
+                    ),
+                    onPressed: onOpenTables,
+                    icon: const Icon(Icons.swap_horiz, size: 14),
+                    label: const Text(
+                      'Change Table',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class ProductGrid extends StatefulWidget {
+  final VoidCallback? onOpenTables;
+  final bool hideCategoryPills;
+
+  const ProductGrid({
+    super.key,
+    this.onOpenTables,
+    this.hideCategoryPills = false,
+  });
 
   @override
   State<ProductGrid> createState() => _ProductGridState();
@@ -1067,7 +1359,9 @@ class _ProductGridState extends State<ProductGrid> {
   Widget build(BuildContext context) {
     final store = context.watch<POSStore>();
     final width = MediaQuery.of(context).size.width;
-    final crossAxisCount = width > 1100 ? 3 : (width > 650 ? 2 : 1);
+    final crossAxisCount = widget.hideCategoryPills
+        ? (width > 1280 ? 3 : 2)
+        : (width > 1100 ? 3 : (width > 650 ? 2 : 1));
 
     return CustomScrollView(
       primary: true,
@@ -1242,7 +1536,8 @@ class _ProductGridState extends State<ProductGrid> {
                   runSpacing: 7,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ...['All', 'Favorites', ...store.currentCategories.where((c) => c != 'All' && c != 'Favorites')].map((cat) {
+                    if (!widget.hideCategoryPills)
+                      ...['All', 'Favorites', ...store.currentCategories.where((c) => c != 'All' && c != 'Favorites')].map((cat) {
                       final active = store.selectedCategory == cat;
                       final isFavChip = cat == 'Favorites';
                       return InkWell(

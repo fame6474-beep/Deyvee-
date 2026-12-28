@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 
-/// Stitch Professional Light UI design tokens (Slate + Cobalt Blue).
+/// Stitch Restaurant Operations Management Suite design tokens (Cobalt #0037B0 + Slate).
 class StitchColors {
-  static const Color background = Color(0xFFF6F8FA);
+  static const Color background = Color(0xFFF8FAFC);
   static const Color surfaceWhite = Color(0xFFFFFFFF);
   static const Color surfaceLow = Color(0xFFF1F5F9);
   static const Color surfaceMid = Color(0xFFE2E8F0);
   static const Color surfaceHigh = Color(0xFFCBD5E1);
 
-  static const Color textDark = Color(0xFF0F172A);
-  static const Color textMuted = Color(0xFF475569);
+  static const Color textDark = Color(0xFF1A1B23);
+  static const Color textMuted = Color(0xFF434655);
 
-  static const Color primary = Color(0xFF1E40AF);
-  static const Color primaryDark = Color(0xFF1E3A8A);
-  static const Color primaryContainer = Color(0xFFDBEAFE);
+  static const Color primary = Color(0xFF0037B0);
+  static const Color primaryDark = Color(0xFF002682);
+  static const Color primaryBright = Color(0xFF1D4ED8);
+  static const Color primaryContainer = Color(0xFFDCE1FF);
+  static const Color primarySoftBg = Color(0xFFEEF2FF);
 
   static const Color success = Color(0xFF15803D);
   static const Color successBg = Color(0xFFDCFCE7);
@@ -24,14 +26,15 @@ class StitchColors {
   static const Color warningText = Color(0xFF78350F);
 
   static const Color error = Color(0xFFBA1A1A);
-  static const Color errorBg = Color(0xFFFEE2E2);
-  static const Color errorText = Color(0xFF7F1D1D);
+  static const Color errorBg = Color(0xFFFFDAD6);
+  static const Color errorText = Color(0xFF93000A);
 
-  static const Color info = Color(0xFF1E40AF);
-  static const Color infoBg = Color(0xFFDBEAFE);
+  static const Color info = Color(0xFF0037B0);
+  static const Color infoBg = Color(0xFFDCE1FF);
 
   static const Color outline = Color(0xFF64748B);
-  static const Color outlineVariant = Color(0xFFE2E8F0);
+  static const Color outlineVariant = Color(0xFFCBD5E1);
+  static const Color borderSubtle = Color(0xFFE2E8F0);
 }
 
 ThemeData buildStitchLightTheme() {

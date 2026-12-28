@@ -34,19 +34,19 @@ class SettingsScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Store Profile, Cloud Sync & Staff PINs',
+                      'Store Profile, Cloud Sync & Staff Credentials',
                       style: TextStyle(
-                        fontSize: 24,
+                        fontSize: 22,
                         fontWeight: FontWeight.w800,
                         color: StitchColors.textDark,
                       ),
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Manage restaurant details printed on receipts, staff PINs, and cloud sync.',
+                      'Manage restaurant details printed on receipts, staff User IDs & passwords, and cloud sync.',
                       style: TextStyle(
                         color: StitchColors.textMuted,
-                        fontSize: 14.5,
+                        fontSize: 14,
                       ),
                     ),
                   ],
