@@ -888,10 +888,7 @@ class _POSScreenState extends State<POSScreen> {
     final width = MediaQuery.of(context).size.width;
     final height = MediaQuery.of(context).size.height;
     if (width >= 940) {
-      final bannerOffset =
-          store.transportMode == SyncTransportMode.wifiLanFailover ? 34.0 : 0.0;
-      final cartViewportHeight =
-          (height - 108.0 - bannerOffset).clamp(420.0, 960.0);
+      final cartViewportHeight = (height - 108.0).clamp(420.0, 960.0);
       final showCategorySidebar = width >= 1120;
       return Padding(
         padding: const EdgeInsets.all(16),

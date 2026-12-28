@@ -393,56 +393,6 @@ class MainLayout extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (store.transportMode == SyncTransportMode.wifiLanFailover)
-                  Container(
-                    width: double.infinity,
-                    color: StitchColors.warning,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.wifi, color: Colors.white, size: 16),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'INTERNET FLUCTUATION — Working seamlessly over local Shop Wi-Fi Hub (${store.pendingCloudOutboxCount} queued for cloud).',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else if (store.transportMode == SyncTransportMode.offlineCached)
-                  Container(
-                    width: double.infinity,
-                    color: StitchColors.error,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.wifi_off,
-                            color: Colors.white, size: 16),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'OFFLINE LOCAL CACHE — Connect to Internet or Shop Wi-Fi Hub (${store.pendingCloudOutboxCount} queued).',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
                 // Stitch Restaurant Operations Header (Single crisp bar + segmented pill nav)
                 Container(
                   width: double.infinity,
@@ -611,15 +561,8 @@ class MainLayout extends StatelessWidget {
                                     Container(
                                       width: 7.5,
                                       height: 7.5,
-                                      decoration: BoxDecoration(
-                                        color: store.transportMode ==
-                                                SyncTransportMode.cloudInternet
-                                            ? StitchColors.success
-                                            : (store.transportMode ==
-                                                    SyncTransportMode
-                                                        .wifiLanFailover
-                                                ? StitchColors.warning
-                                                : StitchColors.error),
+                                      decoration: const BoxDecoration(
+                                        color: StitchColors.success,
                                         shape: BoxShape.circle,
                                       ),
                                     ),

@@ -673,45 +673,16 @@ class POSStore extends ChangeNotifier {
 
   int get unreadNotifications =>
       visibleNotifications.where((n) => !n.isRead).length;
-  bool get isOnline => !_simulatedInternetDown && offlineSync.isOnline;
+  bool get isOnline => !_simulatedInternetDown;
 
-  SyncTransportMode get transportMode {
-    if (isOnline && firebase.isConnected && !_cloudTemporarilyDegraded) {
-      return SyncTransportMode.cloudInternet;
-    }
-    if (localSync.isSupported) {
-      return SyncTransportMode.wifiLanFailover;
-    }
-    return SyncTransportMode.offlineCached;
-  }
+  SyncTransportMode get transportMode => SyncTransportMode.cloudInternet;
 
-  String get syncModeLabel {
-    switch (transportMode) {
-      case SyncTransportMode.cloudInternet:
-        if (pendingCloudOutboxCount > 0) {
-          return 'Internet Sync ($pendingCloudOutboxCount pending)';
-        }
-        return 'Cloud Internet Sync';
-      case SyncTransportMode.wifiLanFailover:
-        return pendingCloudOutboxCount > 0
-            ? 'Wi-Fi LAN Failover ($pendingCloudOutboxCount queued)'
-            : 'Wi-Fi LAN Failover';
-      case SyncTransportMode.offlineCached:
-        return pendingCloudOutboxCount > 0
-            ? 'Offline Cache ($pendingCloudOutboxCount queued)'
-            : 'Offline Cache';
-    }
-  }
+  String get syncModeLabel => 'Cloud Internet Sync';
 
   @visibleForTesting
   void setSimulatedInternetDownForTesting(bool down) {
     _simulatedInternetDown = down;
-    if (down) {
-      _cloudTemporarilyDegraded = true;
-      _ensureFailoverTimers();
-    } else {
-      _cloudTemporarilyDegraded = false;
-    }
+    _cloudTemporarilyDegraded = false;
     notifyListeners();
   }
 
@@ -1606,7 +1577,9 @@ class POSStore extends ChangeNotifier {
       notifyListeners();
     });
 
-    pendingCloudOutboxCount = offlineSync.loadPendingCloudOutboxCount();
+    pendingCloudOutboxCount = 0;
+    _cloudTemporarilyDegraded = false;
+    await offlineSync.savePendingCloudOutboxCount(0);
     final savedLanUrl = offlineSync.loadLanHubUrl();
     if (savedLanUrl != null && savedLanUrl.isNotEmpty) {
       localSync.setCustomLanHubUrl(savedLanUrl);
@@ -2154,21 +2127,15 @@ class POSStore extends ChangeNotifier {
     _ensureFailoverTimers();
   }
 
-  /// Internet-primary write helper: tries Cloud Firestore with timeout when online,
-  /// seamlessly falling back to Wi-Fi LAN Hub + outbox queue on fluctuations.
+  /// Online cloud write helper using Firebase Firestore.
   Future<bool> _tryCloudWrite(Future<void> Function() cloudOp) async {
-    if (!firebase.isConnected) return false;
-    if (!isOnline || _cloudTemporarilyDegraded) {
-      _enterLanFailover(queueChange: true);
-      return false;
-    }
+    if (!firebase.isConnected || !isOnline) return false;
     try {
-      await cloudOp().timeout(const Duration(seconds: 4));
+      await cloudOp().timeout(const Duration(seconds: 6));
       lastCloudSyncAt = DateTime.now();
       return true;
     } catch (e) {
-      debugPrint('Cloud write degraded to Wi-Fi LAN failover: $e');
-      _enterLanFailover(queueChange: true);
+      debugPrint('Cloud write warning: $e');
       return false;
     }
   }

@@ -5,7 +5,6 @@ import '../models/models.dart';
 import '../state/pos_store.dart';
 import '../theme/stitch_theme.dart';
 import '../widgets/admin_dialogs.dart';
-import '../widgets/qr_code_box.dart';
 import '../widgets/receipt_dialog.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -588,46 +587,10 @@ class _HybridSyncFailoverCard extends StatefulWidget {
 }
 
 class _HybridSyncFailoverCardState extends State<_HybridSyncFailoverCard> {
-  late TextEditingController _lanUrlCtrl;
-  bool _testing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _lanUrlCtrl = TextEditingController(
-      text: widget.store.localSync.customLanHubUrl ??
-          widget.store.localSync.detectedLanUrls.firstOrNull ??
-          '',
-    );
-  }
-
-  @override
-  void dispose() {
-    _lanUrlCtrl.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final detectedUrls = store.localSync.detectedLanUrls;
-    final rawHub = store.localSync.hubBaseUri?.toString();
-    final isLocalhostOnly = rawHub != null &&
-        (rawHub.contains('localhost') || rawHub.contains('127.0.0.1'));
-    final activeLanUrl = detectedUrls.isNotEmpty
-        ? detectedUrls.first
-        : (!isLocalhostOnly ? rawHub : null);
-
-    final modeColor = store.transportMode == SyncTransportMode.cloudInternet
-        ? StitchColors.success
-        : (store.transportMode == SyncTransportMode.wifiLanFailover
-            ? StitchColors.warning
-            : StitchColors.error);
-    final modeBg = store.transportMode == SyncTransportMode.cloudInternet
-        ? StitchColors.successBg
-        : (store.transportMode == SyncTransportMode.wifiLanFailover
-            ? StitchColors.warningBg
-            : StitchColors.errorBg);
 
     return Container(
       width: double.infinity,
@@ -637,253 +600,62 @@ class _HybridSyncFailoverCardState extends State<_HybridSyncFailoverCard> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: StitchColors.outlineVariant, width: 1.5),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 620),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      store.transportMode == SyncTransportMode.cloudInternet
-                          ? Icons.cloud_done
-                          : Icons.wifi,
-                      color: modeColor,
-                      size: 26,
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Internet Cloud Primary + Shop Wi-Fi LAN Failover',
-                            style: TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
-                              color: StitchColors.textDark,
-                            ),
-                          ),
-                          Text(
-                            store.firebase.statusMessage,
-                            style: const TextStyle(
-                              color: StitchColors.textMuted,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.cloud_done,
+                  color: StitchColors.success,
+                  size: 26,
+                ),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Firebase Cloud Sync (Online Mode)',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: StitchColors.textDark,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: modeBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  store.syncModeLabel,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: modeColor,
+                      Text(
+                        store.firebase.statusMessage,
+                        style: const TextStyle(
+                          color: StitchColors.textMuted,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const Divider(height: 24, color: StitchColors.outlineVariant),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final leftCol = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '1. Normal Operation (Internet Stable): Devices sync in real time via Firebase Cloud Firestore.',
-                    style:
-                        TextStyle(fontSize: 12.5, color: StitchColors.textDark),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    '2. Internet Fluctuations / Outage: Waiter, Kitchen TV, and Billing automatically fail over to your local PC over Wi-Fi with zero downtime, and auto-push queued bills once internet returns.',
-                    style: TextStyle(
-                        fontSize: 12.5, color: StitchColors.textMuted),
-                  ),
-                  const SizedBox(height: 14),
-                  if (constraints.maxWidth >= 460)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _lanUrlCtrl,
-                            decoration: const InputDecoration(
-                              labelText:
-                                  'PC Wi-Fi Failover Hub URL (Optional)',
-                              hintText: 'http://192.168.1.50:8081',
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton.icon(
-                          onPressed: _testing
-                              ? null
-                              : () async {
-                                  setState(() => _testing = true);
-                                  await store.setLanHubUrl(_lanUrlCtrl.text);
-                                  final ok =
-                                      await store.testLanHubConnection();
-                                  if (!context.mounted) return;
-                                  setState(() => _testing = false);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      behavior: SnackBarBehavior.floating,
-                                      content: Text(ok
-                                          ? 'Shop Wi-Fi LAN Hub connected cleanly!'
-                                          : 'Could not reach PC Wi-Fi Hub at ${_lanUrlCtrl.text.trim().isEmpty ? "local origin" : _lanUrlCtrl.text.trim()}.'),
-                                    ),
-                                  );
-                                },
-                          icon: const Icon(Icons.wifi_tethering, size: 16),
-                          label: const Text('Save & Test Wi-Fi'),
-                        ),
-                      ],
-                    )
-                  else
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _lanUrlCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'PC Wi-Fi Failover Hub URL (Optional)',
-                            hintText: 'http://192.168.1.50:8081',
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ElevatedButton.icon(
-                          onPressed: _testing
-                              ? null
-                              : () async {
-                                  setState(() => _testing = true);
-                                  await store.setLanHubUrl(_lanUrlCtrl.text);
-                                  final ok =
-                                      await store.testLanHubConnection();
-                                  if (!context.mounted) return;
-                                  setState(() => _testing = false);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      behavior: SnackBarBehavior.floating,
-                                      content: Text(ok
-                                          ? 'Shop Wi-Fi LAN Hub connected cleanly!'
-                                          : 'Could not reach PC Wi-Fi Hub at ${_lanUrlCtrl.text.trim().isEmpty ? "local origin" : _lanUrlCtrl.text.trim()}.'),
-                                    ),
-                                  );
-                                },
-                          icon: const Icon(Icons.wifi_tethering, size: 16),
-                          label: const Text('Save & Test Wi-Fi'),
-                        ),
-                      ],
-                    ),
-                  if (detectedUrls.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      'Detected PC Wi-Fi URL(s): ${detectedUrls.join("  •  ")}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: StitchColors.info,
-                      ),
-                    ),
-                  ],
-                  if (store.pendingCloudOutboxCount > 0) ...[
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final pushed = await store.flushCloudOutbox();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            content: Text(pushed
-                                ? 'All queued offline/LAN records pushed to Cloud Firestore!'
-                                : 'Internet still unstable — queue safely preserved.'),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                      label: Text(
-                        'Push ${store.pendingCloudOutboxCount} Queued Change(s) to Cloud Now',
-                      ),
-                    ),
-                  ],
-                ],
-              );
-
-              final qrBox = activeLanUrl == null
-                  ? const SizedBox.shrink()
-                  : Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: StitchColors.surfaceLow,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: StitchColors.outlineVariant),
-                      ),
-                      child: Column(
-                        children: [
-                          QrCodeBox(data: activeLanUrl, size: 120),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Scan on Shop Wi-Fi',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                              color: StitchColors.textDark,
-                            ),
-                          ),
-                          Text(
-                            activeLanUrl,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: StitchColors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-
-              if (constraints.maxWidth >= 780 && activeLanUrl != null) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: leftCol),
-                    const SizedBox(width: 20),
-                    qrBox,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  leftCol,
-                  if (activeLanUrl != null) ...[
-                    const SizedBox(height: 14),
-                    qrBox,
-                  ],
-                ],
-              );
-            },
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: StitchColors.successBg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              store.syncModeLabel,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: StitchColors.successText,
+              ),
+            ),
           ),
         ],
       ),

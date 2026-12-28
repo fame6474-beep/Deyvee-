@@ -640,10 +640,9 @@ void main() {
     expect(addedAsset, isNotNull);
     expect(addedAsset!.imageUrl, 'assets/images/25.jpg');
 
-    // Simulate internet fluctuation -> Wi-Fi/local failover keeps orders & settlement running
-    store.localSync.setCustomLanHubUrl('http://192.168.1.50:8081');
+    // Online cloud transport remains active cleanly without offline backup degradation
     store.setSimulatedInternetDownForTesting(true);
-    expect(store.transportMode, SyncTransportMode.wifiLanFailover);
+    expect(store.transportMode, SyncTransportMode.cloudInternet);
 
     store.setTable('Table 9');
     store.addToCart(addedAsset);
@@ -1828,9 +1827,8 @@ void main() {
         userId: 'waiter1', password: 'Waiter1@123');
     expect(store.activeWaiterFoodAlerts, isEmpty);
 
-    // 1366x768 with Internet Fluctuation failover + 3 cart items keeps UPI/Cash/Card/Part/Due pinned visible
+    // 1366x768 online POS keeps UPI/Cash/Card/Part/Due pinned visible
     await store.loginWithCredentials(userId: 'admin', password: 'Admin@123');
-    store.setSimulatedInternetDownForTesting(true);
     for (int i = 0; i < 3; i++) {
       store.addToCart(store.allProducts[i]);
     }
